@@ -1,0 +1,3323 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  AuctionMode,
+  AuctionPlayer,
+  AuctionSet,
+  CappedStatus,
+  FranchiseCode,
+  NationalAvailabilityStatus,
+  PlayerAttributes,
+  PlayerProfile,
+  PlayerStats,
+  PlayingRole,
+  SeasonEligibility,
+  TacticalRoleTag
+} from '../shared/types.ts';
+
+function nullStats(): PlayerStats {
+  return {
+    matches: null,
+    runs: null,
+    battingAvg: null,
+    strikeRate: null,
+    centuries: null,
+    halfCenturies: null,
+    wickets: null,
+    bowlingAvg: null,
+    economy: null,
+    bowlingStrikeRate: null,
+    catches: null,
+    stumpings: null
+  };
+}
+
+function normalizeName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/\./g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Explicitly excluded from auction pool per user configuration
+const EXCLUDED_NORMALIZED_NAMES = new Set([
+  'ajinkya rahane',
+  'rahane',
+  'marco jansen',
+  'jansen'
+]);
+
+// Tier-1 Superstars permitted above 20 Cr (up to 25 Cr cap); all others cap at 15 Cr
+const PREMIUM_MARQUEE_NAMES = new Set([
+  'virat kohli',
+  'jasprit bumrah',
+  'hardik pandya',
+  'abhishek sharma',
+  'ishan kishan',
+  'suryakumar yadav',
+  'rishabh pant',
+  'rashid khan',
+  'heinrich klaasen',
+  'nicholas pooran',
+  'shubman gill',
+  'yashasvi jaiswal',
+  'shreyas iyer',
+  'jos buttler',
+  'arshdeep singh',
+  'pat cummins',
+  'sunil narine',
+  'travis head',
+  'varun chakravarthy',
+  'varun chakaravarthy',
+  'kl rahul',
+  'sanju samson',
+  'axar patel'
+]);
+
+const ICC_T20_RANKINGS_BY_NAME: Record<
+  string,
+  { rank: number; category: 'Batting' | 'Bowling' | 'All-Rounder'; lastYearForm: number }
+> = {
+  'ishan kishan': { rank: 1, category: 'Batting', lastYearForm: 95 },
+  'abhishek sharma': { rank: 2, category: 'Batting', lastYearForm: 96 },
+  'tilak varma': { rank: 4, category: 'Batting', lastYearForm: 91 },
+  'phil salt': { rank: 4, category: 'Batting', lastYearForm: 91 },
+  'travis head': { rank: 5, category: 'Batting', lastYearForm: 92 },
+  'suryakumar yadav': { rank: 6, category: 'Batting', lastYearForm: 91 },
+  'jos buttler': { rank: 7, category: 'Batting', lastYearForm: 90 },
+  'sanju samson': { rank: 8, category: 'Batting', lastYearForm: 91 },
+  'rinku singh': { rank: 10, category: 'Batting', lastYearForm: 85 },
+  'yashasvi jaiswal': { rank: 11, category: 'Batting', lastYearForm: 91 },
+  'shubman gill': { rank: 12, category: 'Batting', lastYearForm: 91 },
+  'kl rahul': { rank: 14, category: 'Batting', lastYearForm: 90 },
+  'rishabh pant': { rank: 15, category: 'Batting', lastYearForm: 90 },
+  'shreyas iyer': { rank: 16, category: 'Batting', lastYearForm: 92 },
+  'varun chakravarthy': { rank: 1, category: 'Bowling', lastYearForm: 95 },
+  'varun chakaravarthy': { rank: 1, category: 'Bowling', lastYearForm: 95 },
+  'jasprit bumrah': { rank: 2, category: 'Bowling', lastYearForm: 96 },
+  'rashid khan': { rank: 3, category: 'Bowling', lastYearForm: 91 },
+  'arshdeep singh': { rank: 5, category: 'Bowling', lastYearForm: 92 },
+  'wanindu hasaranga': { rank: 7, category: 'Bowling', lastYearForm: 86 },
+  'josh hazlewood': { rank: 8, category: 'Bowling', lastYearForm: 90 },
+  'ravi bishnoi': { rank: 9, category: 'Bowling', lastYearForm: 86 },
+  'adam zampa': { rank: 10, category: 'Bowling', lastYearForm: 86 },
+  'kuldeep yadav': { rank: 11, category: 'Bowling', lastYearForm: 90 },
+  'pat cummins': { rank: 12, category: 'Bowling', lastYearForm: 89 },
+  'hardik pandya': { rank: 1, category: 'All-Rounder', lastYearForm: 93 },
+  'axar patel': { rank: 4, category: 'All-Rounder', lastYearForm: 91 },
+  'liam livingstone': { rank: 6, category: 'All-Rounder', lastYearForm: 83 },
+  'mitchell santner': { rank: 8, category: 'All-Rounder', lastYearForm: 87 },
+  'marcus stoinis': { rank: 9, category: 'All-Rounder', lastYearForm: 84 }
+};
+
+const LAST_YEAR_FORM_OVERRIDES: Record<string, number> = {
+  'virat kohli': 94,
+  'heinrich klaasen': 93,
+  'nicholas pooran': 94,
+  'sunil narine': 93,
+  'trent boult': 88,
+  'rohit sharma': 85,
+  'ravindra jadeja': 86
+};
+
+// User-specified fair price ranges (in lakhs) and explicit Tier-1 classifications
+const CUSTOM_FAIR_PRICE_RANGES: Record<
+  string,
+  { minLakhs: number; maxLakhs: number; tier1?: boolean }
+> = {
+  'aiden markram': { minLakhs: 200, maxLakhs: 400, tier1: false },
+  'arshdeep singh': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
+  'axar patel': { minLakhs: 1300, maxLakhs: 1500, tier1: true },
+  'bhuvneshwar kumar': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
+  'hardik pandya': { minLakhs: 2000, maxLakhs: 2500, tier1: true },
+  'heinrich klaasen': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'ishan kishan': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
+  'jasprit bumrah': { minLakhs: 2000, maxLakhs: 2500, tier1: true },
+  'jofra archer': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'jos buttler': { minLakhs: 1100, maxLakhs: 1350, tier1: false },
+  'josh hazlewood': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'kagiso rabada': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'kl rahul': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
+  'cameron green': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'abhishek sharma': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
+  'mitchell marsh': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'mitchell starc': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'mohammad shami': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'mohammad siraj': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
+  'nicholas pooran': { minLakhs: 800, maxLakhs: 1100, tier1: false },
+  'noor ahmad': { minLakhs: 800, maxLakhs: 1100, tier1: false },
+  'pat cummins': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
+  'phil salt': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'rashid khan': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'ravindra jadeja': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'rinku singh': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'rishabh pant': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'rohit sharma': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'ruturaj gaikwad': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'tilak varma': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'sanju samson': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'devdutt padikkal': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'shivam dube': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'shreyas iyer': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
+  'shubman gill': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
+  'sunil narine': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'suryakumar yadav': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'tim david': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'travis head': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'trent boult': { minLakhs: 800, maxLakhs: 1100, tier1: false },
+  'varun chakravarthy': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'varun chakaravarthy': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
+  'virat kohli': { minLakhs: 2000, maxLakhs: 2500, tier1: true },
+  'will jacks': { minLakhs: 800, maxLakhs: 1000, tier1: false },
+  'yashasvi jaiswal': { minLakhs: 1200, maxLakhs: 1400, tier1: false },
+  'yuzvendra chahal': { minLakhs: 1000, maxLakhs: 1300, tier1: false }
+};
+
+interface VerifiedSeed {
+  id: string;
+  name: string;
+  aliases?: string[];
+  nationality: string;
+  isOverseas: boolean;
+  age: number | null;
+  iplFranchiseHistory: FranchiseCode[];
+  role: PlayingRole;
+  tacticalTags: TacticalRoleTag[];
+  battingStyle: string;
+  bowlingStyle: string;
+  basePriceLakhs: number;
+  cappedStatus: CappedStatus;
+  priorFranchise: FranchiseCode | null;
+  nationalTeamStatus: NationalAvailabilityStatus;
+  nationalAvailabilityScore: number;
+  stats: Partial<PlayerStats>;
+  recentPerformance: string;
+  attributes: PlayerAttributes;
+}
+
+const VERIFIED_SEEDS: VerifiedSeed[] = [
+  {
+    id: 'p_kohli',
+    name: 'Virat Kohli',
+    nationality: 'India',
+    isOverseas: false,
+    age: 37,
+    iplFranchiseHistory: ['RCB'],
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Top Order', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Full IPL Specialist (T20I Retired)',
+    nationalAvailabilityScore: 1.08,
+    stats: { matches: 252, runs: 8004, battingAvg: 38.67, strikeRate: 131.97, centuries: 8, halfCenturies: 55, wickets: 4 },
+    recentPerformance: 'Peak IPL chase consistency with full-season availability after T20I retirement.',
+    attributes: { powerHitting: 86, anchoring: 98, finishing: 84, paceBowling: 12, spinBowling: 5, deathBowling: 5, fielding: 92, experience: 99, consistency: 96, recentForm: 94 }
+  },
+  {
+    id: 'p_rohit',
+    name: 'Rohit Sharma',
+    nationality: 'India',
+    isOverseas: false,
+    age: 38,
+    iplFranchiseHistory: ['MI'],
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Full IPL Specialist (T20I Retired)',
+    nationalAvailabilityScore: 1.06,
+    stats: { matches: 257, runs: 6628, battingAvg: 29.72, strikeRate: 131.14, centuries: 2, halfCenturies: 43, wickets: 15 },
+    recentPerformance: 'Aggressive powerplay captaincy profile with full-season availability.',
+    attributes: { powerHitting: 90, anchoring: 85, finishing: 78, paceBowling: 5, spinBowling: 18, deathBowling: 5, fielding: 84, experience: 99, consistency: 82, recentForm: 84 }
+  },
+  {
+    id: 'p_bumrah',
+    name: 'Jasprit Bumrah',
+    nationality: 'India',
+    isOverseas: false,
+    age: 32,
+    iplFranchiseHistory: ['MI'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler', 'Express Pace'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.09,
+    stats: { matches: 133, wickets: 165, bowlingAvg: 22.51, economy: 7.30, bowlingStrikeRate: 18.5 },
+    recentPerformance: 'World-leading all-phase fast bowler in peak international form.',
+    attributes: { powerHitting: 22, anchoring: 18, finishing: 20, paceBowling: 99, spinBowling: 5, deathBowling: 99, fielding: 80, experience: 95, consistency: 98, recentForm: 97 }
+  },
+  {
+    id: 'p_surya',
+    name: 'Suryakumar Yadav',
+    nationality: 'India',
+    isOverseas: false,
+    age: 35,
+    iplFranchiseHistory: ['MI', 'KKR'],
+    role: 'Batter',
+    tacticalTags: ['Middle Order', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.07,
+    stats: { matches: 150, runs: 3594, battingAvg: 32.38, strikeRate: 145.33, centuries: 2, halfCenturies: 24 },
+    recentPerformance: 'India T20I captain and 360-degree middle-overs match-winner.',
+    attributes: { powerHitting: 95, anchoring: 82, finishing: 90, paceBowling: 5, spinBowling: 10, deathBowling: 5, fielding: 88, experience: 93, consistency: 89, recentForm: 92 }
+  },
+  {
+    id: 'p_hardik',
+    name: 'Hardik Pandya',
+    nationality: 'India',
+    isOverseas: false,
+    age: 32,
+    iplFranchiseHistory: ['MI', 'GT'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Finisher', 'Middle Order', 'Captaincy', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.08,
+    stats: { matches: 137, runs: 2525, battingAvg: 28.69, strikeRate: 145.62, halfCenturies: 10, wickets: 64, economy: 9.05 },
+    recentPerformance: 'Premier Indian pace-bowling all-rounder in strong white-ball form.',
+    attributes: { powerHitting: 93, anchoring: 76, finishing: 94, paceBowling: 82, spinBowling: 5, deathBowling: 78, fielding: 90, experience: 94, consistency: 85, recentForm: 91 }
+  },
+  {
+    id: 'p_rashid',
+    name: 'Rashid Khan',
+    nationality: 'Afghanistan',
+    isOverseas: true,
+    age: 27,
+    iplFranchiseHistory: ['SRH', 'GT'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Wrist Spin', 'Finisher', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak googly',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.06,
+    stats: { matches: 121, wickets: 149, bowlingAvg: 21.83, economy: 6.82, bowlingStrikeRate: 19.2, runs: 545, strikeRate: 162.69 },
+    recentPerformance: 'Elite global T20 wrist-spinner with full-tournament availability.',
+    attributes: { powerHitting: 78, anchoring: 45, finishing: 82, paceBowling: 5, spinBowling: 97, deathBowling: 85, fielding: 91, experience: 95, consistency: 94, recentForm: 91 }
+  },
+  {
+    id: 'p_pant',
+    name: 'Rishabh Pant',
+    nationality: 'India',
+    isOverseas: false,
+    age: 28,
+    iplFranchiseHistory: ['DC', 'LSG'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Middle Order', 'Finisher', 'Captaincy'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.05,
+    stats: { matches: 111, runs: 3284, battingAvg: 35.31, strikeRate: 148.93, centuries: 1, halfCenturies: 18 },
+    recentPerformance: 'Dynamic Indian keeper-captain with match-turning middle-overs pace.',
+    attributes: { powerHitting: 92, anchoring: 82, finishing: 90, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 88, experience: 92, consistency: 86, recentForm: 89 }
+  },
+  {
+    id: 'p_shreyas',
+    name: 'Shreyas Iyer',
+    nationality: 'India',
+    isOverseas: false,
+    age: 31,
+    iplFranchiseHistory: ['DC', 'KKR', 'PBKS'],
+    role: 'Batter',
+    tacticalTags: ['Middle Order', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.06,
+    stats: { matches: 115, runs: 3127, battingAvg: 32.24, strikeRate: 127.48, halfCenturies: 21 },
+    recentPerformance: 'Proven IPL championship captain in strong white-ball form.',
+    attributes: { powerHitting: 84, anchoring: 90, finishing: 80, paceBowling: 5, spinBowling: 12, deathBowling: 5, fielding: 88, experience: 91, consistency: 88, recentForm: 92 }
+  },
+  {
+    id: 'p_buttler',
+    name: 'Jos Buttler',
+    nationality: 'England',
+    isOverseas: true,
+    age: 35,
+    iplFranchiseHistory: ['MI', 'RR', 'GT'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener', 'Finisher', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 107, runs: 3582, battingAvg: 38.11, strikeRate: 147.53, centuries: 7, halfCenturies: 19 },
+    recentPerformance: 'Destructive T20 opener and keeper with seven IPL centuries.',
+    attributes: { powerHitting: 94, anchoring: 87, finishing: 88, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 86, experience: 95, consistency: 90, recentForm: 90 }
+  },
+  {
+    id: 'p_cummins',
+    name: 'Pat Cummins',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 32,
+    iplFranchiseHistory: ['KKR', 'DC', 'SRH'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'SRH',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.03,
+    stats: { matches: 58, wickets: 63, bowlingAvg: 29.97, economy: 8.75, runs: 515, strikeRate: 149.71 },
+    recentPerformance: 'Championship-caliber overseas captain and high-impact pace leader.',
+    attributes: { powerHitting: 76, anchoring: 52, finishing: 78, paceBowling: 91, spinBowling: 5, deathBowling: 86, fielding: 86, experience: 94, consistency: 87, recentForm: 89 }
+  },
+  {
+    id: 'p_starc',
+    name: 'Mitchell Starc',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 35,
+    iplFranchiseHistory: ['RCB', 'KKR', 'DC'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler', 'Express Pace', 'Swing Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Left-arm fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'DC',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.98,
+    stats: { matches: 41, wickets: 51, bowlingAvg: 22.29, economy: 8.21, bowlingStrikeRate: 16.3 },
+    recentPerformance: 'Left-arm express swing bowler renowned for big-match spells.',
+    attributes: { powerHitting: 45, anchoring: 30, finishing: 42, paceBowling: 93, spinBowling: 5, deathBowling: 88, fielding: 78, experience: 95, consistency: 82, recentForm: 86 }
+  },
+  {
+    id: 'p_arshdeep',
+    name: 'Arshdeep Singh',
+    nationality: 'India',
+    isOverseas: false,
+    age: 27,
+    iplFranchiseHistory: ['PBKS'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler', 'Swing Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Left-arm medium-fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.09,
+    stats: { matches: 65, wickets: 76, bowlingAvg: 27.00, economy: 9.03, bowlingStrikeRate: 17.9 },
+    recentPerformance: 'India’s leading T20I left-arm swing and death-overs strike bowler.',
+    attributes: { powerHitting: 20, anchoring: 16, finishing: 20, paceBowling: 91, spinBowling: 5, deathBowling: 93, fielding: 78, experience: 85, consistency: 89, recentForm: 93 }
+  },
+  {
+    id: 'p_gill',
+    name: 'Shubman Gill',
+    nationality: 'India',
+    isOverseas: false,
+    age: 26,
+    iplFranchiseHistory: ['KKR', 'GT'],
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Top Order', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.07,
+    stats: { matches: 103, runs: 3216, battingAvg: 37.84, strikeRate: 135.70, centuries: 4, halfCenturies: 20 },
+    recentPerformance: 'Franchise captain and all-format Indian batting pillar.',
+    attributes: { powerHitting: 86, anchoring: 93, finishing: 78, paceBowling: 5, spinBowling: 8, deathBowling: 5, fielding: 88, experience: 87, consistency: 91, recentForm: 91 }
+  },
+  {
+    id: 'p_jaiswal',
+    name: 'Yashasvi Jaiswal',
+    nationality: 'India',
+    isOverseas: false,
+    age: 24,
+    iplFranchiseHistory: ['RR'],
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Top Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.07,
+    stats: { matches: 53, runs: 1607, battingAvg: 32.14, strikeRate: 150.61, centuries: 2, halfCenturies: 9 },
+    recentPerformance: 'Fearless left-handed powerplay striker with high ceiling.',
+    attributes: { powerHitting: 92, anchoring: 83, finishing: 76, paceBowling: 5, spinBowling: 12, deathBowling: 5, fielding: 86, experience: 79, consistency: 86, recentForm: 91 }
+  },
+  {
+    id: 'p_gaikwad',
+    name: 'Ruturaj Gaikwad',
+    nationality: 'India',
+    isOverseas: false,
+    age: 29,
+    iplFranchiseHistory: ['CSK'],
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Top Order', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 66, runs: 2380, battingAvg: 41.75, strikeRate: 136.86, centuries: 2, halfCenturies: 18 },
+    recentPerformance: 'Reliable top-order accumulator and franchise captain.',
+    attributes: { powerHitting: 82, anchoring: 93, finishing: 74, paceBowling: 5, spinBowling: 8, deathBowling: 5, fielding: 85, experience: 84, consistency: 92, recentForm: 86 }
+  },
+  {
+    id: 'p_head',
+    name: 'Travis Head',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 32,
+    iplFranchiseHistory: ['RCB', 'SRH'],
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Part-time Bowl'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'SRH',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.04,
+    stats: { matches: 25, runs: 772, battingAvg: 36.76, strikeRate: 173.48, centuries: 1, halfCenturies: 5 },
+    recentPerformance: 'Explosive powerplay disruptor in top international white-ball form.',
+    attributes: { powerHitting: 96, anchoring: 76, finishing: 78, paceBowling: 5, spinBowling: 38, deathBowling: 5, fielding: 84, experience: 88, consistency: 84, recentForm: 93 }
+  },
+  {
+    id: 'p_abhishek',
+    name: 'Abhishek Sharma',
+    nationality: 'India',
+    isOverseas: false,
+    age: 25,
+    iplFranchiseHistory: ['DC', 'SRH'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Opener', 'Finger Spin'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'SRH',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.09,
+    stats: { matches: 63, runs: 1377, battingAvg: 25.50, strikeRate: 155.24, halfCenturies: 7, wickets: 11 },
+    recentPerformance: 'India T20I explosive opener in blistering form with handy left-arm spin.',
+    attributes: { powerHitting: 96, anchoring: 74, finishing: 80, paceBowling: 5, spinBowling: 62, deathBowling: 5, fielding: 85, experience: 79, consistency: 83, recentForm: 96 }
+  },
+  {
+    id: 'p_tilak',
+    name: 'Tilak Varma',
+    nationality: 'India',
+    isOverseas: false,
+    age: 23,
+    iplFranchiseHistory: ['MI'],
+    role: 'Batter',
+    tacticalTags: ['Middle Order', 'Finisher'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.06,
+    stats: { matches: 38, runs: 1156, battingAvg: 39.86, strikeRate: 146.33, halfCenturies: 6 },
+    recentPerformance: 'Composed left-handed Indian middle-order star; capped under standard ₹15 Cr ceiling for fairer squad parity.',
+    attributes: { powerHitting: 86, anchoring: 87, finishing: 84, paceBowling: 5, spinBowling: 30, deathBowling: 5, fielding: 87, experience: 76, consistency: 88, recentForm: 90 }
+  },
+  {
+    id: 'p_rinku',
+    name: 'Rinku Singh',
+    nationality: 'India',
+    isOverseas: false,
+    age: 28,
+    iplFranchiseHistory: ['PBKS', 'KKR'],
+    role: 'Batter',
+    tacticalTags: ['Finisher', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.04,
+    stats: { matches: 46, runs: 893, battingAvg: 30.79, strikeRate: 143.34, halfCenturies: 4 },
+    recentPerformance: 'Specialist Indian death-overs finisher.',
+    attributes: { powerHitting: 92, anchoring: 76, finishing: 96, paceBowling: 5, spinBowling: 12, deathBowling: 5, fielding: 92, experience: 80, consistency: 85, recentForm: 84 }
+  },
+  {
+    id: 'p_sai_sudharsan',
+    name: 'Sai Sudharsan',
+    nationality: 'India',
+    isOverseas: false,
+    age: 24,
+    iplFranchiseHistory: ['GT'],
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Top Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.03,
+    stats: { matches: 25, runs: 1034, battingAvg: 47.00, strikeRate: 139.17, centuries: 1, halfCenturies: 6 },
+    recentPerformance: 'Remarkably consistent left-handed top-order accumulator.',
+    attributes: { powerHitting: 80, anchoring: 93, finishing: 76, paceBowling: 5, spinBowling: 15, deathBowling: 5, fielding: 84, experience: 72, consistency: 93, recentForm: 89 }
+  },
+  {
+    id: 'p_dube',
+    name: 'Shivam Dube',
+    nationality: 'India',
+    isOverseas: false,
+    age: 32,
+    iplFranchiseHistory: ['RCB', 'RR', 'CSK'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Middle Order', 'Finisher'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.04,
+    stats: { matches: 65, runs: 1502, battingAvg: 30.04, strikeRate: 146.68, halfCenturies: 9, wickets: 5 },
+    recentPerformance: 'Middle-overs spin destroyer and T20 World Cup winner.',
+    attributes: { powerHitting: 94, anchoring: 74, finishing: 88, paceBowling: 46, spinBowling: 5, deathBowling: 38, fielding: 76, experience: 83, consistency: 82, recentForm: 85 }
+  },
+  {
+    id: 'p_patidar',
+    name: 'Rajat Patidar',
+    nationality: 'India',
+    isOverseas: false,
+    age: 32,
+    iplFranchiseHistory: ['RCB'],
+    role: 'Batter',
+    tacticalTags: ['Middle Order', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 27, runs: 799, battingAvg: 34.74, strikeRate: 158.85, centuries: 1, halfCenturies: 7 },
+    recentPerformance: 'High-impact middle-overs aggressor particularly strong against spin.',
+    attributes: { powerHitting: 90, anchoring: 80, finishing: 82, paceBowling: 5, spinBowling: 10, deathBowling: 5, fielding: 84, experience: 76, consistency: 83, recentForm: 87 }
+  },
+  {
+    id: 'p_stubbs',
+    name: 'Tristan Stubbs',
+    nationality: 'South Africa',
+    isOverseas: true,
+    age: 25,
+    iplFranchiseHistory: ['MI', 'DC'],
+    role: 'Batter',
+    tacticalTags: ['Middle Order', 'Finisher', 'Part-time Bowl'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'DC',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 18, runs: 405, battingAvg: 40.50, strikeRate: 176.09, halfCenturies: 3 },
+    recentPerformance: 'Explosive finishing talent with elite death-overs strike rate.',
+    attributes: { powerHitting: 94, anchoring: 76, finishing: 93, paceBowling: 5, spinBowling: 35, deathBowling: 5, fielding: 90, experience: 75, consistency: 82, recentForm: 89 }
+  },
+  {
+    id: 'p_miller',
+    name: 'David Miller',
+    nationality: 'South Africa',
+    isOverseas: true,
+    age: 36,
+    iplFranchiseHistory: ['PBKS', 'RR', 'GT', 'LSG'],
+    role: 'Batter',
+    tacticalTags: ['Finisher', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 130, runs: 2924, battingAvg: 36.55, strikeRate: 139.24, centuries: 1, halfCenturies: 13 },
+    recentPerformance: 'Veteran left-handed chase finisher with vast pressure experience.',
+    attributes: { powerHitting: 90, anchoring: 78, finishing: 95, paceBowling: 5, spinBowling: 8, deathBowling: 5, fielding: 89, experience: 96, consistency: 87, recentForm: 83 }
+  },
+  {
+    id: 'p_conway',
+    name: 'Devon Conway',
+    nationality: 'New Zealand',
+    isOverseas: true,
+    age: 34,
+    iplFranchiseHistory: ['CSK'],
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Top Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.96,
+    stats: { matches: 23, runs: 924, battingAvg: 48.63, strikeRate: 141.28, halfCenturies: 9 },
+    recentPerformance: 'Composed left-handed opener adept against both swing and spin.',
+    attributes: { powerHitting: 80, anchoring: 91, finishing: 74, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 86, experience: 85, consistency: 89, recentForm: 80 }
+  },
+  {
+    id: 'p_rachin',
+    name: 'Rachin Ravindra',
+    nationality: 'New Zealand',
+    isOverseas: true,
+    age: 26,
+    iplFranchiseHistory: ['CSK'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Opener', 'Top Order', 'Finger Spin'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 10, runs: 222, battingAvg: 22.20, strikeRate: 160.87, halfCenturies: 1 },
+    recentPerformance: 'Versatile left-handed top-order striker with left-arm spin.',
+    attributes: { powerHitting: 85, anchoring: 82, finishing: 74, paceBowling: 5, spinBowling: 62, deathBowling: 5, fielding: 88, experience: 75, consistency: 80, recentForm: 85 }
+  },
+  {
+    id: 'p_parag',
+    name: 'Riyan Parag',
+    nationality: 'India',
+    isOverseas: false,
+    age: 24,
+    iplFranchiseHistory: ['RR'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Middle Order', 'Finisher', 'Part-time Bowl'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.03,
+    stats: { matches: 70, runs: 1173, battingAvg: 24.44, strikeRate: 135.14, halfCenturies: 6, wickets: 4 },
+    recentPerformance: 'Breakout Indian #4 batter offering six-hitting and spin overs.',
+    attributes: { powerHitting: 89, anchoring: 80, finishing: 86, paceBowling: 5, spinBowling: 48, deathBowling: 5, fielding: 90, experience: 79, consistency: 82, recentForm: 87 }
+  },
+  {
+    id: 'p_shashank',
+    name: 'Shashank Singh',
+    nationality: 'India',
+    isOverseas: false,
+    age: 34,
+    iplFranchiseHistory: ['DC', 'RR', 'SRH', 'PBKS'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Finisher', 'Middle Order'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 24, runs: 423, battingAvg: 38.45, strikeRate: 160.23, halfCenturies: 2 },
+    recentPerformance: 'Proven uncapped finisher capable of anchoring collapses and clearing ropes.',
+    attributes: { powerHitting: 88, anchoring: 78, finishing: 91, paceBowling: 28, spinBowling: 5, deathBowling: 18, fielding: 84, experience: 76, consistency: 84, recentForm: 87 }
+  },
+  {
+    id: 'p_markram',
+    name: 'Aiden Markram',
+    nationality: 'South Africa',
+    isOverseas: true,
+    age: 31,
+    iplFranchiseHistory: ['PBKS', 'SRH', 'LSG'],
+    role: 'Batter',
+    tacticalTags: ['Middle Order', 'Part-time Bowl', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 44, runs: 995, battingAvg: 29.26, strikeRate: 129.73, halfCenturies: 5, wickets: 2 },
+    recentPerformance: 'South Africa T20I captain offering reliable middle-order runs and off-spin.',
+    attributes: { powerHitting: 82, anchoring: 86, finishing: 77, paceBowling: 5, spinBowling: 50, deathBowling: 5, fielding: 92, experience: 87, consistency: 82, recentForm: 84 }
+  },
+  {
+    id: 'p_hetmyer',
+    name: 'Shimron Hetmyer',
+    nationality: 'West Indies',
+    isOverseas: true,
+    age: 29,
+    iplFranchiseHistory: ['RCB', 'DC', 'RR'],
+    role: 'Batter',
+    tacticalTags: ['Finisher', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 72, runs: 1243, battingAvg: 31.87, strikeRate: 153.08, halfCenturies: 4 },
+    recentPerformance: 'Specialist left-handed death-overs finisher.',
+    attributes: { powerHitting: 93, anchoring: 70, finishing: 94, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 86, experience: 85, consistency: 83, recentForm: 83 }
+  },
+  {
+    id: 'p_david',
+    name: 'Tim David',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 29,
+    iplFranchiseHistory: ['RCB', 'MI'],
+    role: 'Batter',
+    tacticalTags: ['Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 38, runs: 659, battingAvg: 29.95, strikeRate: 170.28 },
+    recentPerformance: 'Pure power finisher built for overs 15–20 boundary bursts.',
+    attributes: { powerHitting: 96, anchoring: 58, finishing: 93, paceBowling: 5, spinBowling: 18, deathBowling: 5, fielding: 88, experience: 83, consistency: 78, recentForm: 85 }
+  },
+  {
+    id: 'p_ashutosh',
+    name: 'Ashutosh Sharma',
+    nationality: 'India',
+    isOverseas: false,
+    age: 27,
+    iplFranchiseHistory: ['PBKS', 'DC'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'DC',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 11, runs: 189, battingAvg: 27.00, strikeRate: 167.26, halfCenturies: 1 },
+    recentPerformance: 'Fearless uncapped finisher specializing in sweeping pace.',
+    attributes: { powerHitting: 90, anchoring: 64, finishing: 91, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 82, experience: 62, consistency: 77, recentForm: 86 }
+  },
+  {
+    id: 'p_nitish_rana',
+    name: 'Nitish Rana',
+    nationality: 'India',
+    isOverseas: false,
+    age: 32,
+    iplFranchiseHistory: ['MI', 'KKR', 'RR'],
+    role: 'Batter',
+    tacticalTags: ['Middle Order', 'Part-time Bowl'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 107, runs: 2636, battingAvg: 28.65, strikeRate: 135.04, halfCenturies: 18, wickets: 10 },
+    recentPerformance: 'Experienced left-handed middle-order aggressor with handy off-breaks.',
+    attributes: { powerHitting: 84, anchoring: 80, finishing: 80, paceBowling: 5, spinBowling: 42, deathBowling: 5, fielding: 80, experience: 88, consistency: 81, recentForm: 80 }
+  },
+  {
+    id: 'p_tripathi',
+    name: 'Rahul Tripathi',
+    nationality: 'India',
+    isOverseas: false,
+    age: 34,
+    iplFranchiseHistory: ['RR', 'KKR', 'SRH', 'CSK'],
+    role: 'Batter',
+    tacticalTags: ['Top Order', 'Opener'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.99,
+    stats: { matches: 95, runs: 2236, battingAvg: 26.94, strikeRate: 139.31, halfCenturies: 12 },
+    recentPerformance: 'High-intent #3 aggressor.',
+    attributes: { powerHitting: 84, anchoring: 76, finishing: 74, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 88, experience: 86, consistency: 78, recentForm: 78 }
+  },
+  {
+    id: 'p_powell',
+    name: 'Rovman Powell',
+    nationality: 'West Indies',
+    isOverseas: true,
+    age: 32,
+    iplFranchiseHistory: ['DC', 'RR', 'KKR'],
+    role: 'Batter',
+    tacticalTags: ['Finisher', 'Middle Order'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 27, runs: 360, battingAvg: 21.18, strikeRate: 147.54, halfCenturies: 1 },
+    recentPerformance: 'Heavy six-hitting lower-middle finisher.',
+    attributes: { powerHitting: 93, anchoring: 62, finishing: 89, paceBowling: 32, spinBowling: 5, deathBowling: 22, fielding: 88, experience: 84, consistency: 74, recentForm: 80 }
+  },
+  {
+    id: 'p_padikkal',
+    name: 'Devdutt Padikkal',
+    nationality: 'India',
+    isOverseas: false,
+    age: 25,
+    iplFranchiseHistory: ['RCB', 'RR', 'LSG'],
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Top Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 50,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 64, runs: 1559, battingAvg: 25.15, strikeRate: 124.22, centuries: 1, halfCenturies: 9 },
+    recentPerformance: 'Elegant left-handed top-order batter.',
+    attributes: { powerHitting: 77, anchoring: 84, finishing: 66, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 80, experience: 77, consistency: 78, recentForm: 81 }
+  },
+  {
+    id: 'p_brevis',
+    name: 'Dewald Brevis',
+    nationality: 'South Africa',
+    isOverseas: true,
+    age: 22,
+    iplFranchiseHistory: ['MI', 'CSK'],
+    role: 'Batter',
+    tacticalTags: ['Middle Order', 'Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 10, runs: 230, battingAvg: 23.00, strikeRate: 133.72 },
+    recentPerformance: 'High-upside young South African striker.',
+    attributes: { powerHitting: 88, anchoring: 72, finishing: 82, paceBowling: 5, spinBowling: 35, deathBowling: 5, fielding: 86, experience: 64, consistency: 74, recentForm: 85 }
+  },
+  {
+    id: 'p_raghuvanshi',
+    name: 'Angkrish Raghuvanshi',
+    nationality: 'India',
+    isOverseas: false,
+    age: 21,
+    iplFranchiseHistory: ['KKR'],
+    role: 'Batter',
+    tacticalTags: ['Top Order', 'Opener'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 10, runs: 163, battingAvg: 23.29, strikeRate: 155.24, halfCenturies: 1 },
+    recentPerformance: 'Composed young Indian #3 prospect.',
+    attributes: { powerHitting: 82, anchoring: 80, finishing: 72, paceBowling: 5, spinBowling: 18, deathBowling: 5, fielding: 84, experience: 58, consistency: 78, recentForm: 84 }
+  },
+  {
+    id: 'p_klrahul',
+    name: 'KL Rahul',
+    nationality: 'India',
+    isOverseas: false,
+    age: 33,
+    iplFranchiseHistory: ['RCB', 'SRH', 'PBKS', 'LSG', 'DC'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener', 'Middle Order', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'DC',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.04,
+    stats: { matches: 132, runs: 4683, battingAvg: 45.47, strikeRate: 134.61, centuries: 4, halfCenturies: 37 },
+    recentPerformance: 'High-average Indian keeper-batter adaptable across top and middle order.',
+    attributes: { powerHitting: 86, anchoring: 95, finishing: 82, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 86, experience: 94, consistency: 93, recentForm: 89 }
+  },
+  {
+    id: 'p_samson',
+    name: 'Sanju Samson',
+    nationality: 'India',
+    isOverseas: false,
+    age: 31,
+    iplFranchiseHistory: ['RR', 'DC'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener', 'Top Order', 'Captaincy'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.07,
+    stats: { matches: 168, runs: 4419, battingAvg: 30.69, strikeRate: 138.96, centuries: 3, halfCenturies: 25 },
+    recentPerformance: 'Explosive Indian T20I keeper-opener in strong international scoring form.',
+    attributes: { powerHitting: 92, anchoring: 84, finishing: 80, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 88, experience: 93, consistency: 85, recentForm: 92 }
+  },
+  {
+    id: 'p_klaasen',
+    name: 'Heinrich Klaasen',
+    nationality: 'South Africa',
+    isOverseas: true,
+    age: 34,
+    iplFranchiseHistory: ['RR', 'RCB', 'SRH'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Middle Order', 'Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'SRH',
+    nationalTeamStatus: 'Full IPL Specialist (T20I Retired)',
+    nationalAvailabilityScore: 1.07,
+    stats: { matches: 35, runs: 993, battingAvg: 38.19, strikeRate: 168.31, centuries: 1, halfCenturies: 6 },
+    recentPerformance: 'Destructive T20 middle-overs spin hitter with full franchise availability.',
+    attributes: { powerHitting: 98, anchoring: 80, finishing: 95, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 85, experience: 89, consistency: 89, recentForm: 93 }
+  },
+  {
+    id: 'p_pooran',
+    name: 'Nicholas Pooran',
+    nationality: 'West Indies',
+    isOverseas: true,
+    age: 30,
+    iplFranchiseHistory: ['MI', 'PBKS', 'SRH', 'LSG'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Middle Order', 'Finisher', 'Captaincy'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Full IPL Specialist (T20I Retired)',
+    nationalAvailabilityScore: 1.07,
+    stats: { matches: 76, runs: 1769, battingAvg: 32.16, strikeRate: 162.29, halfCenturies: 9 },
+    recentPerformance: 'Elite left-handed middle-order destroyer with full T20 availability.',
+    attributes: { powerHitting: 97, anchoring: 78, finishing: 95, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 89, experience: 89, consistency: 87, recentForm: 94 }
+  },
+  {
+    id: 'p_kishan',
+    name: 'Ishan Kishan',
+    nationality: 'India',
+    isOverseas: false,
+    age: 27,
+    iplFranchiseHistory: ['MI', 'SRH'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener', 'Top Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'SRH',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.09,
+    stats: { matches: 105, runs: 2644, battingAvg: 28.43, strikeRate: 135.87, halfCenturies: 16 },
+    recentPerformance: 'India #1 T20I batter combining destructive powerplay scoring with front-line keeping.',
+    attributes: { powerHitting: 94, anchoring: 83, finishing: 84, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 88, experience: 87, consistency: 89, recentForm: 95 }
+  },
+  {
+    id: 'p_salt',
+    name: 'Phil Salt',
+    nationality: 'England',
+    isOverseas: true,
+    age: 29,
+    iplFranchiseHistory: ['DC', 'KKR', 'RCB'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 21, runs: 653, battingAvg: 34.37, strikeRate: 175.54, halfCenturies: 6 },
+    recentPerformance: 'Blistering powerplay wicketkeeper-opener.',
+    attributes: { powerHitting: 95, anchoring: 72, finishing: 76, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 86, experience: 84, consistency: 84, recentForm: 91 }
+  },
+  {
+    id: 'p_de_kock',
+    name: 'Quinton de Kock',
+    aliases: ['Quinton De Kock'],
+    nationality: 'South Africa',
+    isOverseas: true,
+    age: 33,
+    iplFranchiseHistory: ['SRH', 'DC', 'RCB', 'MI', 'LSG', 'KKR'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Full IPL Specialist (T20I Retired)',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 107, runs: 3157, battingAvg: 31.26, strikeRate: 134.28, centuries: 2, halfCenturies: 23 },
+    recentPerformance: 'Two-time IPL champion keeper-opener.',
+    attributes: { powerHitting: 87, anchoring: 82, finishing: 74, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 90, experience: 94, consistency: 83, recentForm: 80 }
+  },
+  {
+    id: 'p_jurel',
+    name: 'Dhruv Jurel',
+    nationality: 'India',
+    isOverseas: false,
+    age: 25,
+    iplFranchiseHistory: ['RR'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Middle Order', 'Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.03,
+    stats: { matches: 27, runs: 347, battingAvg: 24.79, strikeRate: 151.53, halfCenturies: 2 },
+    recentPerformance: 'Composed Indian keeper-finisher.',
+    attributes: { powerHitting: 84, anchoring: 80, finishing: 87, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 88, experience: 72, consistency: 82, recentForm: 84 }
+  },
+  {
+    id: 'p_jitesh',
+    name: 'Jitesh Sharma',
+    nationality: 'India',
+    isOverseas: false,
+    age: 32,
+    iplFranchiseHistory: ['PBKS', 'RCB'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Finisher', 'Middle Order'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 50,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.01,
+    stats: { matches: 40, runs: 730, battingAvg: 22.81, strikeRate: 151.14 },
+    recentPerformance: 'Intent-driven Indian finisher-keeper.',
+    attributes: { powerHitting: 88, anchoring: 66, finishing: 89, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 86, experience: 77, consistency: 77, recentForm: 84 }
+  },
+  {
+    id: 'p_prabhsimran',
+    name: 'Prabhsimran Singh',
+    nationality: 'India',
+    isOverseas: false,
+    age: 25,
+    iplFranchiseHistory: ['PBKS'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 34, runs: 756, battingAvg: 22.91, strikeRate: 146.23, centuries: 1, halfCenturies: 3 },
+    recentPerformance: 'Aggressive uncapped keeper-opener.',
+    attributes: { powerHitting: 87, anchoring: 72, finishing: 74, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 82, experience: 70, consistency: 76, recentForm: 85 }
+  },
+  {
+    id: 'p_inglis',
+    name: 'Josh Inglis',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 30,
+    iplFranchiseHistory: ['PBKS'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Top Order', 'Middle Order'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.99,
+    stats: { matches: null, runs: null, battingAvg: null, strikeRate: null },
+    recentPerformance: 'Versatile Australian white-ball keeper-batter.',
+    attributes: { powerHitting: 86, anchoring: 80, finishing: 82, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 89, experience: 83, consistency: 82, recentForm: 87 }
+  },
+  {
+    id: 'p_gurbaz',
+    name: 'Rahmanullah Gurbaz',
+    nationality: 'Afghanistan',
+    isOverseas: true,
+    age: 24,
+    iplFranchiseHistory: ['KKR', 'GT'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 150,
+    cappedStatus: 'Capped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 14, runs: 289, battingAvg: 20.64, strikeRate: 133.80, halfCenturies: 2 },
+    recentPerformance: 'Dynamic Afghan opener and sharp keeper.',
+    attributes: { powerHitting: 86, anchoring: 72, finishing: 74, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 86, experience: 79, consistency: 76, recentForm: 84 }
+  },
+  {
+    id: 'p_rickelton',
+    name: 'Ryan Rickelton',
+    nationality: 'South Africa',
+    isOverseas: true,
+    age: 29,
+    iplFranchiseHistory: ['MI'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: null, runs: null, battingAvg: null, strikeRate: null },
+    recentPerformance: 'Left-handed T20 powerplay aggressor with clean keeping skills.',
+    attributes: { powerHitting: 87, anchoring: 78, finishing: 76, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 85, experience: 76, consistency: 81, recentForm: 86 }
+  },
+  {
+    id: 'p_porel',
+    name: 'Abhishek Porel',
+    aliases: ['Abishek Porel'],
+    nationality: 'India',
+    isOverseas: false,
+    age: 23,
+    iplFranchiseHistory: ['DC'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener', 'Top Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'DC',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 18, runs: 360, battingAvg: 27.69, strikeRate: 151.90, halfCenturies: 2 },
+    recentPerformance: 'Agile left-handed Indian keeper-batter.',
+    attributes: { powerHitting: 84, anchoring: 76, finishing: 78, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 84, experience: 64, consistency: 79, recentForm: 84 }
+  },
+  {
+    id: 'p_jadeja',
+    name: 'Ravindra Jadeja',
+    nationality: 'India',
+    isOverseas: false,
+    age: 37,
+    iplFranchiseHistory: ['RR', 'CSK'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Finger Spin', 'Finisher', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Full IPL Specialist (T20I Retired)',
+    nationalAvailabilityScore: 1.06,
+    stats: { matches: 240, runs: 2959, battingAvg: 27.40, strikeRate: 129.72, halfCenturies: 3, wickets: 160, economy: 7.62 },
+    recentPerformance: 'World-class fielder, economical left-arm spinner, and clutch finisher.',
+    attributes: { powerHitting: 82, anchoring: 76, finishing: 88, paceBowling: 5, spinBowling: 91, deathBowling: 76, fielding: 99, experience: 98, consistency: 91, recentForm: 86 }
+  },
+  {
+    id: 'p_narine',
+    name: 'Sunil Narine',
+    nationality: 'West Indies',
+    isOverseas: true,
+    age: 37,
+    iplFranchiseHistory: ['KKR'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Mystery Spin', 'Opener', 'Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Full IPL Specialist (T20I Retired)',
+    nationalAvailabilityScore: 1.07,
+    stats: { matches: 177, wickets: 180, bowlingAvg: 25.39, economy: 6.73, runs: 1534, strikeRate: 165.84, centuries: 1 },
+    recentPerformance: 'Two-way IPL legend combining sub-7 economy mystery spin with explosive opening.',
+    attributes: { powerHitting: 90, anchoring: 56, finishing: 78, paceBowling: 5, spinBowling: 96, deathBowling: 88, fielding: 78, experience: 98, consistency: 93, recentForm: 92 }
+  },
+  {
+    id: 'p_axar',
+    name: 'Axar Patel',
+    nationality: 'India',
+    isOverseas: false,
+    age: 32,
+    iplFranchiseHistory: ['PBKS', 'DC'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Finger Spin', 'Middle Order', 'Finisher', 'Captaincy'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'DC',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.07,
+    stats: { matches: 150, runs: 1653, battingAvg: 21.47, strikeRate: 130.88, wickets: 123, economy: 7.28 },
+    recentPerformance: 'Lockdown powerplay and middle-overs left-arm spinner with versatile batting.',
+    attributes: { powerHitting: 82, anchoring: 78, finishing: 82, paceBowling: 5, spinBowling: 92, deathBowling: 76, fielding: 89, experience: 92, consistency: 91, recentForm: 91 }
+  },
+  {
+    id: 'p_green',
+    name: 'Cameron Green',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 26,
+    iplFranchiseHistory: ['MI', 'RCB'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Top Order', 'Middle Order', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.96,
+    stats: { matches: 29, runs: 707, battingAvg: 41.59, strikeRate: 153.70, centuries: 1, wickets: 16, economy: 9.07 },
+    recentPerformance: 'Tall high-ceiling seam-bowling all-rounder.',
+    attributes: { powerHitting: 90, anchoring: 84, finishing: 84, paceBowling: 82, spinBowling: 5, deathBowling: 74, fielding: 91, experience: 81, consistency: 84, recentForm: 84 }
+  },
+  {
+    id: 'p_curran',
+    name: 'Sam Curran',
+    nationality: 'England',
+    isOverseas: true,
+    age: 27,
+    iplFranchiseHistory: ['PBKS', 'CSK'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler', 'Middle Order', 'Captaincy'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Left-arm medium-fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.98,
+    stats: { matches: 59, runs: 883, battingAvg: 24.53, strikeRate: 136.48, wickets: 58, economy: 9.65 },
+    recentPerformance: 'Scrappy left-arm cutter bowler who floats across the batting lineup.',
+    attributes: { powerHitting: 79, anchoring: 76, finishing: 82, paceBowling: 84, spinBowling: 5, deathBowling: 84, fielding: 86, experience: 86, consistency: 81, recentForm: 82 }
+  },
+  {
+    id: 'p_stoinis',
+    name: 'Marcus Stoinis',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 36,
+    iplFranchiseHistory: ['PBKS', 'RCB', 'DC', 'LSG'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Middle Order', 'Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.01,
+    stats: { matches: 96, runs: 1866, battingAvg: 28.27, strikeRate: 142.01, centuries: 1, wickets: 43, economy: 9.55 },
+    recentPerformance: 'Physical power-hitter who chips in with heavy-ball medium pace.',
+    attributes: { powerHitting: 91, anchoring: 76, finishing: 89, paceBowling: 75, spinBowling: 5, deathBowling: 72, fielding: 84, experience: 91, consistency: 81, recentForm: 84 }
+  },
+  {
+    id: 'p_livingstone',
+    name: 'Liam Livingstone',
+    nationality: 'England',
+    isOverseas: true,
+    age: 32,
+    iplFranchiseHistory: ['RR', 'PBKS', 'RCB'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Finisher', 'Middle Order', 'Part-time Bowl'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak & offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.99,
+    stats: { matches: 39, runs: 939, battingAvg: 28.45, strikeRate: 162.46, halfCenturies: 6, wickets: 11 },
+    recentPerformance: 'Dual-spin option with monumental six-hitting distance.',
+    attributes: { powerHitting: 94, anchoring: 66, finishing: 90, paceBowling: 5, spinBowling: 68, deathBowling: 5, fielding: 86, experience: 84, consistency: 76, recentForm: 81 }
+  },
+  {
+    id: 'p_venkatesh',
+    name: 'Venkatesh Iyer',
+    nationality: 'India',
+    isOverseas: false,
+    age: 31,
+    iplFranchiseHistory: ['KKR'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Top Order', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 51, runs: 1326, battingAvg: 31.57, strikeRate: 137.13, centuries: 1, halfCenturies: 11, wickets: 3 },
+    recentPerformance: 'Big-match left-handed top/middle-order batter.',
+    attributes: { powerHitting: 86, anchoring: 82, finishing: 80, paceBowling: 56, spinBowling: 5, deathBowling: 45, fielding: 84, experience: 81, consistency: 82, recentForm: 83 }
+  },
+  {
+    id: 'p_nitish_reddy',
+    name: 'Nitish Kumar Reddy',
+    nationality: 'India',
+    isOverseas: false,
+    age: 22,
+    iplFranchiseHistory: ['SRH'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Middle Order', 'Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 50,
+    cappedStatus: 'Capped',
+    priorFranchise: 'SRH',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.04,
+    stats: { matches: 15, runs: 303, battingAvg: 33.67, strikeRate: 142.92, halfCenturies: 2, wickets: 3 },
+    recentPerformance: 'Rising Indian pace-bowling all-rounder with fearless counter-attacking strokes.',
+    attributes: { powerHitting: 86, anchoring: 78, finishing: 84, paceBowling: 72, spinBowling: 5, deathBowling: 62, fielding: 86, experience: 68, consistency: 81, recentForm: 88 }
+  },
+  {
+    id: 'p_krunal',
+    name: 'Krunal Pandya',
+    nationality: 'India',
+    isOverseas: false,
+    age: 34,
+    iplFranchiseHistory: ['MI', 'LSG', 'RCB'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Finger Spin', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 127, runs: 1647, battingAvg: 22.56, strikeRate: 132.82, wickets: 76, economy: 7.36 },
+    recentPerformance: 'Street-smart defensive left-arm spinner who controls scoring rates.',
+    attributes: { powerHitting: 76, anchoring: 76, finishing: 78, paceBowling: 5, spinBowling: 84, deathBowling: 72, fielding: 86, experience: 93, consistency: 84, recentForm: 82 }
+  },
+  {
+    id: 'p_sundar',
+    name: 'Washington Sundar',
+    nationality: 'India',
+    isOverseas: false,
+    age: 26,
+    iplFranchiseHistory: ['RCB', 'SRH', 'GT'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Finger Spin', 'Powerplay Bowler', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.04,
+    stats: { matches: 60, runs: 378, battingAvg: 14.54, strikeRate: 116.31, wickets: 37, economy: 7.55 },
+    recentPerformance: 'Powerplay off-spinner and Indian all-format utility option.',
+    attributes: { powerHitting: 72, anchoring: 78, finishing: 70, paceBowling: 5, spinBowling: 84, deathBowling: 62, fielding: 84, experience: 82, consistency: 81, recentForm: 85 }
+  },
+  {
+    id: 'p_santner',
+    name: 'Mitchell Santner',
+    nationality: 'New Zealand',
+    isOverseas: true,
+    age: 33,
+    iplFranchiseHistory: ['CSK', 'MI'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Finger Spin', 'Finisher'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 18, wickets: 15, economy: 6.92, runs: 69 },
+    recentPerformance: 'New Zealand white-ball captain and disciplined left-arm spinner.',
+    attributes: { powerHitting: 72, anchoring: 74, finishing: 76, paceBowling: 5, spinBowling: 87, deathBowling: 72, fielding: 92, experience: 89, consistency: 88, recentForm: 87 }
+  },
+  {
+    id: 'p_tewatia',
+    name: 'Rahul Tewatia',
+    nationality: 'India',
+    isOverseas: false,
+    age: 32,
+    iplFranchiseHistory: ['RR', 'DC', 'GT'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Finisher', 'Wrist Spin'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 75,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 93, runs: 1013, battingAvg: 28.94, strikeRate: 134.17, wickets: 32, economy: 7.90 },
+    recentPerformance: 'Clutch uncapped death-overs chaser.',
+    attributes: { powerHitting: 88, anchoring: 66, finishing: 93, paceBowling: 5, spinBowling: 68, deathBowling: 5, fielding: 82, experience: 88, consistency: 82, recentForm: 81 }
+  },
+  {
+    id: 'p_shahbaz',
+    name: 'Shahbaz Ahmed',
+    nationality: 'India',
+    isOverseas: false,
+    age: 31,
+    iplFranchiseHistory: ['RCB', 'SRH', 'LSG'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Finger Spin', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 50,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 55, runs: 536, strikeRate: 120.45, wickets: 21, economy: 9.03 },
+    recentPerformance: 'Utility Indian left-arm spinning all-rounder.',
+    attributes: { powerHitting: 74, anchoring: 74, finishing: 76, paceBowling: 5, spinBowling: 77, deathBowling: 62, fielding: 84, experience: 79, consistency: 77, recentForm: 78 }
+  },
+  {
+    id: 'p_romario',
+    name: 'Romario Shepherd',
+    nationality: 'West Indies',
+    isOverseas: true,
+    age: 31,
+    iplFranchiseHistory: ['SRH', 'LSG', 'MI', 'RCB'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Finisher', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 10, runs: 115, strikeRate: 182.54, wickets: 4 },
+    recentPerformance: 'Explosive final-overs striker with heavy cutters.',
+    attributes: { powerHitting: 92, anchoring: 52, finishing: 90, paceBowling: 76, spinBowling: 5, deathBowling: 75, fielding: 82, experience: 78, consistency: 73, recentForm: 83 }
+  },
+  {
+    id: 'p_samad',
+    name: 'Abdul Samad',
+    nationality: 'India',
+    isOverseas: false,
+    age: 24,
+    iplFranchiseHistory: ['SRH', 'LSG'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 50, runs: 577, battingAvg: 19.23, strikeRate: 146.08, wickets: 2 },
+    recentPerformance: 'Clean six-hitter in the lower-middle order.',
+    attributes: { powerHitting: 89, anchoring: 60, finishing: 87, paceBowling: 5, spinBowling: 30, deathBowling: 5, fielding: 86, experience: 74, consistency: 73, recentForm: 81 }
+  },
+  {
+    id: 'p_siraj',
+    name: 'Mohammed Siraj',
+    aliases: ['Mohammad Siraj'],
+    nationality: 'India',
+    isOverseas: false,
+    age: 31,
+    iplFranchiseHistory: ['SRH', 'RCB', 'GT'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Swing Bowler', 'Express Pace'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.04,
+    stats: { matches: 93, wickets: 93, bowlingAvg: 30.35, economy: 8.65, bowlingStrikeRate: 21.1 },
+    recentPerformance: 'Aggressive Indian new-ball fast bowler with seam movement.',
+    attributes: { powerHitting: 18, anchoring: 15, finishing: 18, paceBowling: 90, spinBowling: 5, deathBowling: 80, fielding: 80, experience: 89, consistency: 84, recentForm: 86 }
+  },
+  {
+    id: 'p_shami',
+    name: 'Mohammed Shami',
+    aliases: ['Mohammad Shami'],
+    nationality: 'India',
+    isOverseas: false,
+    age: 35,
+    iplFranchiseHistory: ['KKR', 'DC', 'PBKS', 'GT', 'SRH'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Swing Bowler', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'SRH',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.96,
+    stats: { matches: 110, wickets: 127, bowlingAvg: 26.87, economy: 8.44, bowlingStrikeRate: 19.1 },
+    recentPerformance: 'Upright-seam powerplay wicket-taker.',
+    attributes: { powerHitting: 22, anchoring: 18, finishing: 20, paceBowling: 91, spinBowling: 5, deathBowling: 84, fielding: 74, experience: 94, consistency: 88, recentForm: 82 }
+  },
+  {
+    id: 'p_hazlewood',
+    name: 'Josh Hazlewood',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 35,
+    iplFranchiseHistory: ['CSK', 'RCB'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.98,
+    stats: { matches: 27, wickets: 35, bowlingAvg: 23.14, economy: 8.06, bowlingStrikeRate: 17.2 },
+    recentPerformance: 'Relentless hard-length metronome across powerplay and death.',
+    attributes: { powerHitting: 16, anchoring: 16, finishing: 16, paceBowling: 93, spinBowling: 5, deathBowling: 88, fielding: 80, experience: 92, consistency: 93, recentForm: 90 }
+  },
+  {
+    id: 'p_rabada',
+    name: 'Kagiso Rabada',
+    nationality: 'South Africa',
+    isOverseas: true,
+    age: 30,
+    iplFranchiseHistory: ['DC', 'PBKS', 'GT'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Express Pace', 'Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.01,
+    stats: { matches: 80, wickets: 117, bowlingAvg: 21.97, economy: 8.48, bowlingStrikeRate: 15.5 },
+    recentPerformance: 'High-pace strike bowler with elite IPL strike rate.',
+    attributes: { powerHitting: 32, anchoring: 22, finishing: 30, paceBowling: 92, spinBowling: 5, deathBowling: 88, fielding: 82, experience: 91, consistency: 88, recentForm: 86 }
+  },
+  {
+    id: 'p_boult',
+    name: 'Trent Boult',
+    nationality: 'New Zealand',
+    isOverseas: true,
+    age: 36,
+    iplFranchiseHistory: ['SRH', 'KKR', 'DC', 'MI', 'RR'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Swing Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Left-arm fast-medium',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Full IPL Specialist (T20I Retired)',
+    nationalAvailabilityScore: 1.05,
+    stats: { matches: 104, wickets: 121, bowlingAvg: 26.69, economy: 8.29, bowlingStrikeRate: 19.3 },
+    recentPerformance: 'Premier first-over swing specialist with full league availability.',
+    attributes: { powerHitting: 24, anchoring: 18, finishing: 22, paceBowling: 91, spinBowling: 5, deathBowling: 82, fielding: 84, experience: 95, consistency: 90, recentForm: 87 }
+  },
+  {
+    id: 'p_harshal',
+    name: 'Harshal Patel',
+    nationality: 'India',
+    isOverseas: false,
+    age: 35,
+    iplFranchiseHistory: ['RCB', 'DC', 'PBKS', 'SRH'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'SRH',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 106, wickets: 135, bowlingAvg: 23.81, economy: 8.74, bowlingStrikeRate: 16.3 },
+    recentPerformance: 'Two-time Purple Cap death-overs slower-ball specialist.',
+    attributes: { powerHitting: 44, anchoring: 30, finishing: 42, paceBowling: 84, spinBowling: 5, deathBowling: 91, fielding: 78, experience: 90, consistency: 85, recentForm: 85 }
+  },
+  {
+    id: 'p_pathirana',
+    name: 'Matheesha Pathirana',
+    nationality: 'Sri Lanka',
+    isOverseas: true,
+    age: 23,
+    iplFranchiseHistory: ['CSK'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Death Bowler', 'Express Pace'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast (slingy)',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.99,
+    stats: { matches: 20, wickets: 34, bowlingAvg: 17.41, economy: 7.88, bowlingStrikeRate: 13.2 },
+    recentPerformance: 'Lethal slingy death-overs yorker specialist.',
+    attributes: { powerHitting: 14, anchoring: 12, finishing: 14, paceBowling: 90, spinBowling: 5, deathBowling: 96, fielding: 76, experience: 74, consistency: 85, recentForm: 87 }
+  },
+  {
+    id: 'p_archer',
+    name: 'Jofra Archer',
+    nationality: 'England',
+    isOverseas: true,
+    age: 30,
+    iplFranchiseHistory: ['RR', 'MI'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Express Pace', 'Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.96,
+    stats: { matches: 40, wickets: 48, bowlingAvg: 24.40, economy: 7.44, bowlingStrikeRate: 19.7 },
+    recentPerformance: '150kph x-factor pacer returning to regular England white-ball action.',
+    attributes: { powerHitting: 52, anchoring: 28, finishing: 50, paceBowling: 93, spinBowling: 5, deathBowling: 89, fielding: 86, experience: 85, consistency: 80, recentForm: 86 }
+  },
+  {
+    id: 'p_prasidh',
+    name: 'Prasidh Krishna',
+    nationality: 'India',
+    isOverseas: false,
+    age: 30,
+    iplFranchiseHistory: ['KKR', 'RR', 'GT'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Express Pace', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.03,
+    stats: { matches: 51, wickets: 49, bowlingAvg: 34.76, economy: 8.92, bowlingStrikeRate: 23.4 },
+    recentPerformance: 'Tall Indian hit-the-deck fast bowler.',
+    attributes: { powerHitting: 15, anchoring: 14, finishing: 15, paceBowling: 87, spinBowling: 5, deathBowling: 81, fielding: 76, experience: 82, consistency: 82, recentForm: 87 }
+  },
+  {
+    id: 'p_bhuvneshwar',
+    name: 'Bhuvneshwar Kumar',
+    nationality: 'India',
+    isOverseas: false,
+    age: 36,
+    iplFranchiseHistory: ['SRH', 'RCB'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Swing Bowler', 'Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 176, wickets: 181, bowlingAvg: 27.23, economy: 7.56, bowlingStrikeRate: 21.6 },
+    recentPerformance: 'Veteran swing master with two Purple Caps.',
+    attributes: { powerHitting: 32, anchoring: 28, finishing: 30, paceBowling: 86, spinBowling: 5, deathBowling: 86, fielding: 80, experience: 97, consistency: 88, recentForm: 82 }
+  },
+  {
+    id: 'p_khaleel',
+    name: 'Khaleel Ahmed',
+    nationality: 'India',
+    isOverseas: false,
+    age: 28,
+    iplFranchiseHistory: ['SRH', 'DC', 'CSK'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Swing Bowler', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Left-arm fast-medium',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 57, wickets: 74, bowlingAvg: 25.35, economy: 8.85, bowlingStrikeRate: 17.2 },
+    recentPerformance: 'Consistent Indian left-arm new-ball wicket-taker.',
+    attributes: { powerHitting: 14, anchoring: 12, finishing: 14, paceBowling: 84, spinBowling: 5, deathBowling: 75, fielding: 74, experience: 82, consistency: 82, recentForm: 84 }
+  },
+  {
+    id: 'p_natarajan',
+    name: 'T. Natarajan',
+    aliases: ['T Natarajan'],
+    nationality: 'India',
+    isOverseas: false,
+    age: 34,
+    iplFranchiseHistory: ['PBKS', 'SRH', 'DC'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Death Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Left-arm medium-fast',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'DC',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 0.99,
+    stats: { matches: 61, wickets: 67, bowlingAvg: 29.39, economy: 8.84, bowlingStrikeRate: 19.9 },
+    recentPerformance: 'Left-arm wide-yorker death specialist.',
+    attributes: { powerHitting: 14, anchoring: 12, finishing: 14, paceBowling: 83, spinBowling: 5, deathBowling: 89, fielding: 74, experience: 84, consistency: 83, recentForm: 82 }
+  },
+  {
+    id: 'p_harshit',
+    name: 'Harshit Rana',
+    nationality: 'India',
+    isOverseas: false,
+    age: 24,
+    iplFranchiseHistory: ['KKR'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Express Pace', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 50,
+    cappedStatus: 'Capped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.05,
+    stats: { matches: 21, wickets: 25, bowlingAvg: 23.24, economy: 9.05, bowlingStrikeRate: 15.4 },
+    recentPerformance: 'Aggressive Indian pace option breaking into national squads.',
+    attributes: { powerHitting: 40, anchoring: 22, finishing: 38, paceBowling: 86, spinBowling: 5, deathBowling: 85, fielding: 80, experience: 72, consistency: 82, recentForm: 88 }
+  },
+  {
+    id: 'p_mayank_yadav',
+    name: 'Mayank Yadav',
+    nationality: 'India',
+    isOverseas: false,
+    age: 23,
+    iplFranchiseHistory: ['LSG'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Express Pace'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.92,
+    stats: { matches: 4, wickets: 7, bowlingAvg: 12.14, economy: 6.99, bowlingStrikeRate: 10.4 },
+    recentPerformance: '155kph express Indian fast bowler with workload monitoring.',
+    attributes: { powerHitting: 18, anchoring: 14, finishing: 16, paceBowling: 91, spinBowling: 5, deathBowling: 82, fielding: 78, experience: 58, consistency: 74, recentForm: 83 }
+  },
+  {
+    id: 'p_avesh',
+    name: 'Avesh Khan',
+    nationality: 'India',
+    isOverseas: false,
+    age: 29,
+    iplFranchiseHistory: ['RCB', 'DC', 'LSG', 'RR'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Death Bowler', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 63, wickets: 74, bowlingAvg: 27.66, economy: 8.92, bowlingStrikeRate: 18.6 },
+    recentPerformance: 'Dependable Indian pace workhorse.',
+    attributes: { powerHitting: 22, anchoring: 16, finishing: 22, paceBowling: 84, spinBowling: 5, deathBowling: 85, fielding: 76, experience: 83, consistency: 82, recentForm: 83 }
+  },
+  {
+    id: 'p_deepak_chahar',
+    name: 'Deepak Chahar',
+    nationality: 'India',
+    isOverseas: false,
+    age: 33,
+    iplFranchiseHistory: ['CSK', 'MI'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Swing Bowler', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 0.96,
+    stats: { matches: 81, wickets: 77, bowlingAvg: 28.84, economy: 7.98, bowlingStrikeRate: 21.7 },
+    recentPerformance: 'Powerplay swing specialist.',
+    attributes: { powerHitting: 52, anchoring: 34, finishing: 50, paceBowling: 83, spinBowling: 5, deathBowling: 70, fielding: 76, experience: 88, consistency: 80, recentForm: 79 }
+  },
+  {
+    id: 'p_sandeep',
+    name: 'Sandeep Sharma',
+    nationality: 'India',
+    isOverseas: false,
+    age: 32,
+    iplFranchiseHistory: ['PBKS', 'SRH', 'RR'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Swing Bowler', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 50,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 127, wickets: 137, bowlingAvg: 27.76, economy: 7.89, bowlingStrikeRate: 21.1 },
+    recentPerformance: 'Crafty swing and death-yorker expert.',
+    attributes: { powerHitting: 16, anchoring: 14, finishing: 16, paceBowling: 83, spinBowling: 5, deathBowling: 88, fielding: 76, experience: 93, consistency: 88, recentForm: 85 }
+  },
+  {
+    id: 'p_vaibhav',
+    name: 'Vaibhav Arora',
+    nationality: 'India',
+    isOverseas: false,
+    age: 28,
+    iplFranchiseHistory: ['PBKS', 'KKR'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Swing Bowler', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 20, wickets: 19, bowlingAvg: 29.05, economy: 9.18, bowlingStrikeRate: 19.0 },
+    recentPerformance: 'Sharp outswing new-ball operator.',
+    attributes: { powerHitting: 14, anchoring: 12, finishing: 14, paceBowling: 80, spinBowling: 5, deathBowling: 72, fielding: 76, experience: 68, consistency: 78, recentForm: 82 }
+  },
+  {
+    id: 'p_deshpande',
+    name: 'Tushar Deshpande',
+    nationality: 'India',
+    isOverseas: false,
+    age: 30,
+    iplFranchiseHistory: ['DC', 'CSK', 'RR'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 50,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 36, wickets: 42, bowlingAvg: 29.62, economy: 9.65, bowlingStrikeRate: 18.4 },
+    recentPerformance: 'Strike-oriented domestic pacer.',
+    attributes: { powerHitting: 18, anchoring: 14, finishing: 16, paceBowling: 80, spinBowling: 5, deathBowling: 79, fielding: 76, experience: 76, consistency: 77, recentForm: 81 }
+  },
+  {
+    id: 'p_chahal',
+    name: 'Yuzvendra Chahal',
+    nationality: 'India',
+    isOverseas: false,
+    age: 35,
+    iplFranchiseHistory: ['MI', 'RCB', 'RR', 'PBKS'],
+    role: 'Spin Bowler',
+    tacticalTags: ['Wrist Spin', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak googly',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 160, wickets: 205, bowlingAvg: 22.45, economy: 7.84, bowlingStrikeRate: 17.2 },
+    recentPerformance: 'All-time leading IPL wicket-taker.',
+    attributes: { powerHitting: 12, anchoring: 12, finishing: 12, paceBowling: 5, spinBowling: 94, deathBowling: 82, fielding: 72, experience: 97, consistency: 91, recentForm: 85 }
+  },
+  {
+    id: 'p_varun',
+    name: 'Varun Chakravarthy',
+    aliases: ['Varun Chakaravarthy'],
+    nationality: 'India',
+    isOverseas: false,
+    age: 34,
+    iplFranchiseHistory: ['PBKS', 'KKR'],
+    role: 'Spin Bowler',
+    tacticalTags: ['Mystery Spin'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak / mystery',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.09,
+    stats: { matches: 71, wickets: 83, bowlingAvg: 24.12, economy: 7.56, bowlingStrikeRate: 19.1 },
+    recentPerformance: 'India’s frontline T20I mystery spinner in blistering wicket-taking form.',
+    attributes: { powerHitting: 12, anchoring: 12, finishing: 12, paceBowling: 5, spinBowling: 96, deathBowling: 86, fielding: 76, experience: 86, consistency: 92, recentForm: 96 }
+  },
+  {
+    id: 'p_bishnoi',
+    name: 'Ravi Bishnoi',
+    nationality: 'India',
+    isOverseas: false,
+    age: 25,
+    iplFranchiseHistory: ['PBKS', 'LSG'],
+    role: 'Spin Bowler',
+    tacticalTags: ['Wrist Spin'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak googly',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.04,
+    stats: { matches: 66, wickets: 63, bowlingAvg: 28.92, economy: 7.82, bowlingStrikeRate: 22.2 },
+    recentPerformance: 'Quick-through-the-air googly specialist.',
+    attributes: { powerHitting: 16, anchoring: 14, finishing: 16, paceBowling: 5, spinBowling: 88, deathBowling: 74, fielding: 92, experience: 80, consistency: 84, recentForm: 86 }
+  },
+  {
+    id: 'p_noor',
+    name: 'Noor Ahmad',
+    nationality: 'Afghanistan',
+    isOverseas: true,
+    age: 21,
+    iplFranchiseHistory: ['GT', 'CSK'],
+    role: 'Spin Bowler',
+    tacticalTags: ['Wrist Spin', 'Mystery Spin'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Left-arm wrist spin',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.03,
+    stats: { matches: 23, wickets: 24, bowlingAvg: 27.46, economy: 8.04, bowlingStrikeRate: 20.5 },
+    recentPerformance: 'Rapid left-arm wrist-spinner.',
+    attributes: { powerHitting: 16, anchoring: 14, finishing: 16, paceBowling: 5, spinBowling: 89, deathBowling: 76, fielding: 80, experience: 72, consistency: 83, recentForm: 89 }
+  },
+  {
+    id: 'p_theekshana',
+    name: 'Maheesh Theekshana',
+    nationality: 'Sri Lanka',
+    isOverseas: true,
+    age: 25,
+    iplFranchiseHistory: ['CSK', 'RR'],
+    role: 'Spin Bowler',
+    tacticalTags: ['Mystery Spin', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak / mystery',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 27, wickets: 25, bowlingAvg: 31.88, economy: 7.66, bowlingStrikeRate: 25.0 },
+    recentPerformance: 'Powerplay and death mystery carrom-ball specialist.',
+    attributes: { powerHitting: 16, anchoring: 14, finishing: 14, paceBowling: 5, spinBowling: 84, deathBowling: 78, fielding: 76, experience: 78, consistency: 82, recentForm: 82 }
+  },
+  {
+    id: 'p_hasaranga',
+    name: 'Wanindu Hasaranga',
+    nationality: 'Sri Lanka',
+    isOverseas: true,
+    age: 28,
+    iplFranchiseHistory: ['RCB', 'RR'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Wrist Spin', 'Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak googly',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'RR',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.98,
+    stats: { matches: 26, wickets: 35, bowlingAvg: 21.37, economy: 8.13, bowlingStrikeRate: 15.8 },
+    recentPerformance: 'Wicket-taking leg-spinner with handy lower-order batting.',
+    attributes: { powerHitting: 68, anchoring: 48, finishing: 72, paceBowling: 5, spinBowling: 89, deathBowling: 78, fielding: 84, experience: 83, consistency: 82, recentForm: 84 }
+  },
+  {
+    id: 'p_sai_kishore',
+    name: 'R. Sai Kishore',
+    aliases: ['Sai Kishore'],
+    nationality: 'India',
+    isOverseas: false,
+    age: 29,
+    iplFranchiseHistory: ['CSK', 'GT'],
+    role: 'Spin Bowler',
+    tacticalTags: ['Finger Spin'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 50,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.01,
+    stats: { matches: 10, wickets: 13, bowlingAvg: 20.69, economy: 8.41, bowlingStrikeRate: 14.8 },
+    recentPerformance: 'Tall Indian left-arm spinner extracting sharp drift.',
+    attributes: { powerHitting: 36, anchoring: 32, finishing: 36, paceBowling: 5, spinBowling: 83, deathBowling: 70, fielding: 82, experience: 72, consistency: 83, recentForm: 85 }
+  },
+  {
+    id: 'p_suyash',
+    name: 'Suyash Sharma',
+    nationality: 'India',
+    isOverseas: false,
+    age: 22,
+    iplFranchiseHistory: ['KKR', 'RCB'],
+    role: 'Spin Bowler',
+    tacticalTags: ['Wrist Spin', 'Mystery Spin'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 13, wickets: 10, bowlingAvg: 34.90, economy: 8.65, bowlingStrikeRate: 24.2 },
+    recentPerformance: 'Skiddy young Indian wrist-spinner.',
+    attributes: { powerHitting: 12, anchoring: 10, finishing: 10, paceBowling: 5, spinBowling: 80, deathBowling: 65, fielding: 76, experience: 64, consistency: 77, recentForm: 81 }
+  },
+  {
+    id: 'p_rahul_chahar',
+    name: 'Rahul Chahar',
+    nationality: 'India',
+    isOverseas: false,
+    age: 26,
+    iplFranchiseHistory: ['MI', 'PBKS', 'SRH'],
+    role: 'Spin Bowler',
+    tacticalTags: ['Wrist Spin'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'SRH',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 78, wickets: 75, bowlingAvg: 28.60, economy: 7.72, bowlingStrikeRate: 22.2 },
+    recentPerformance: 'High-pace leg-spinner with IPL title pedigree.',
+    attributes: { powerHitting: 24, anchoring: 18, finishing: 22, paceBowling: 5, spinBowling: 82, deathBowling: 70, fielding: 78, experience: 82, consistency: 80, recentForm: 79 }
+  },
+  {
+    id: 'p_brar',
+    name: 'Harpreet Brar',
+    nationality: 'India',
+    isOverseas: false,
+    age: 30,
+    iplFranchiseHistory: ['PBKS'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Finger Spin', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 41, wickets: 25, bowlingAvg: 34.48, economy: 7.90, runs: 223 },
+    recentPerformance: 'Economical uncapped left-arm spinner.',
+    attributes: { powerHitting: 58, anchoring: 48, finishing: 62, paceBowling: 5, spinBowling: 80, deathBowling: 65, fielding: 82, experience: 76, consistency: 81, recentForm: 81 }
+  },
+  {
+    id: 'p_marsh',
+    name: 'Mitchell Marsh',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 34,
+    iplFranchiseHistory: ['SRH', 'DC', 'LSG'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Top Order', 'Opener'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.98,
+    stats: { matches: 42, runs: 665, battingAvg: 19.56, strikeRate: 127.88, wickets: 37, economy: 8.51 },
+    recentPerformance: 'Australia T20I captain with explosive top-order ball-striking.',
+    attributes: { powerHitting: 90, anchoring: 72, finishing: 80, paceBowling: 74, spinBowling: 5, deathBowling: 65, fielding: 84, experience: 89, consistency: 76, recentForm: 85 }
+  },
+  {
+    id: 'p_phillips',
+    name: 'Glenn Phillips',
+    nationality: 'New Zealand',
+    isOverseas: true,
+    age: 29,
+    iplFranchiseHistory: ['RR', 'SRH', 'GT'],
+    role: 'Batter',
+    tacticalTags: ['Finisher', 'Middle Order', 'Part-time Bowl'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 8, runs: 65, strikeRate: 118.18, wickets: 2 },
+    recentPerformance: 'World-class fielder, handy off-spinner, and explosive finisher.',
+    attributes: { powerHitting: 90, anchoring: 70, finishing: 88, paceBowling: 5, spinBowling: 58, deathBowling: 5, fielding: 99, experience: 85, consistency: 79, recentForm: 86 }
+  },
+  {
+    id: 'p_bairstow',
+    name: 'Jonny Bairstow',
+    nationality: 'England',
+    isOverseas: true,
+    age: 36,
+    iplFranchiseHistory: ['SRH', 'PBKS'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.96,
+    stats: { matches: 50, runs: 1589, battingAvg: 34.54, strikeRate: 144.45, centuries: 2, halfCenturies: 9 },
+    recentPerformance: 'Powerful powerplay opener.',
+    attributes: { powerHitting: 91, anchoring: 78, finishing: 76, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 82, experience: 90, consistency: 82, recentForm: 79 }
+  },
+  {
+    id: 'p_mcgurk',
+    name: 'Jake Fraser-McGurk',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 23,
+    iplFranchiseHistory: ['DC'],
+    role: 'Batter',
+    tacticalTags: ['Opener'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'DC',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.99,
+    stats: { matches: 9, runs: 330, battingAvg: 36.67, strikeRate: 234.04, halfCenturies: 4 },
+    recentPerformance: 'Ultra-aggressive powerplay opener.',
+    attributes: { powerHitting: 95, anchoring: 52, finishing: 72, paceBowling: 5, spinBowling: 8, deathBowling: 5, fielding: 88, experience: 64, consistency: 68, recentForm: 81 }
+  },
+  {
+    id: 'p_nortje',
+    name: 'Anrich Nortje',
+    nationality: 'South Africa',
+    isOverseas: true,
+    age: 32,
+    iplFranchiseHistory: ['KKR', 'DC'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Express Pace', 'Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.94,
+    stats: { matches: 46, wickets: 60, bowlingAvg: 26.27, economy: 8.96, bowlingStrikeRate: 17.6 },
+    recentPerformance: '150kph express pacer.',
+    attributes: { powerHitting: 16, anchoring: 14, finishing: 16, paceBowling: 89, spinBowling: 5, deathBowling: 82, fielding: 78, experience: 86, consistency: 77, recentForm: 79 }
+  },
+  {
+    id: 'p_coetzee',
+    name: 'Gerald Coetzee',
+    nationality: 'South Africa',
+    isOverseas: true,
+    age: 25,
+    iplFranchiseHistory: ['MI', 'GT'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Express Pace', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.95,
+    stats: { matches: 10, wickets: 13, bowlingAvg: 26.23, economy: 10.18, bowlingStrikeRate: 15.5 },
+    recentPerformance: 'High-pace strike bowler.',
+    attributes: { powerHitting: 38, anchoring: 24, finishing: 36, paceBowling: 86, spinBowling: 5, deathBowling: 80, fielding: 80, experience: 74, consistency: 77, recentForm: 82 }
+  },
+  {
+    id: 'p_ellis',
+    name: 'Nathan Ellis',
+    nationality: 'Australia',
+    isOverseas: true,
+    age: 31,
+    iplFranchiseHistory: ['PBKS', 'CSK'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    priorFranchise: 'CSK',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 16, wickets: 18, bowlingAvg: 27.61, economy: 8.59, bowlingStrikeRate: 19.3 },
+    recentPerformance: 'Crafty death-overs slower-ball specialist.',
+    attributes: { powerHitting: 28, anchoring: 20, finishing: 26, paceBowling: 84, spinBowling: 5, deathBowling: 91, fielding: 82, experience: 83, consistency: 85, recentForm: 86 }
+  },
+  {
+    id: 'p_mukesh',
+    name: 'Mukesh Kumar',
+    nationality: 'India',
+    isOverseas: false,
+    age: 32,
+    iplFranchiseHistory: ['DC'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Death Bowler', 'Swing Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    priorFranchise: 'DC',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 20, wickets: 24, bowlingAvg: 28.08, economy: 10.42, bowlingStrikeRate: 16.2 },
+    recentPerformance: 'Indian wide-yorker death specialist.',
+    attributes: { powerHitting: 14, anchoring: 12, finishing: 14, paceBowling: 82, spinBowling: 5, deathBowling: 86, fielding: 74, experience: 77, consistency: 80, recentForm: 82 }
+  },
+  {
+    id: 'p_akash_deep',
+    name: 'Akash Deep',
+    nationality: 'India',
+    isOverseas: false,
+    age: 29,
+    iplFranchiseHistory: ['RCB', 'LSG'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Swing Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.01,
+    stats: { matches: 8, wickets: 7, bowlingAvg: 40.71, economy: 11.18 },
+    recentPerformance: 'Test-capped Indian quick with brisk seam movement.',
+    attributes: { powerHitting: 26, anchoring: 18, finishing: 24, paceBowling: 82, spinBowling: 5, deathBowling: 74, fielding: 76, experience: 74, consistency: 77, recentForm: 83 }
+  },
+  {
+    id: 'p_lockie',
+    name: 'Lockie Ferguson',
+    nationality: 'New Zealand',
+    isOverseas: true,
+    age: 34,
+    iplFranchiseHistory: ['KKR', 'GT', 'RCB', 'PBKS'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Express Pace', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Full IPL Specialist (T20I Retired)',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 45, wickets: 46, bowlingAvg: 29.74, economy: 8.95, bowlingStrikeRate: 19.9 },
+    recentPerformance: '150kph Kiwi speedster.',
+    attributes: { powerHitting: 18, anchoring: 14, finishing: 18, paceBowling: 88, spinBowling: 5, deathBowling: 82, fielding: 78, experience: 87, consistency: 80, recentForm: 82 }
+  },
+  {
+    id: 'p_nehal',
+    name: 'Nehal Wadhera',
+    nationality: 'India',
+    isOverseas: false,
+    age: 25,
+    iplFranchiseHistory: ['MI', 'PBKS'],
+    role: 'Batter',
+    tacticalTags: ['Middle Order', 'Finisher'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 20, runs: 350, battingAvg: 23.33, strikeRate: 140.00, halfCenturies: 2 },
+    recentPerformance: 'Clean-hitting left-handed domestic middle-order batter.',
+    attributes: { powerHitting: 84, anchoring: 76, finishing: 82, paceBowling: 5, spinBowling: 12, deathBowling: 5, fielding: 84, experience: 68, consistency: 79, recentForm: 83 }
+  },
+  {
+    id: 'p_naman_dhir',
+    name: 'Naman Dhir',
+    nationality: 'India',
+    isOverseas: false,
+    age: 26,
+    iplFranchiseHistory: ['MI'],
+    role: 'Batter',
+    tacticalTags: ['Top Order', 'Finisher', 'Part-time Bowl'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 7, runs: 140, battingAvg: 23.33, strikeRate: 177.22, halfCenturies: 1 },
+    recentPerformance: 'Versatile uncapped striker.',
+    attributes: { powerHitting: 87, anchoring: 72, finishing: 84, paceBowling: 5, spinBowling: 42, deathBowling: 5, fielding: 85, experience: 62, consistency: 78, recentForm: 85 }
+  },
+  {
+    id: 'p_rasikh',
+    name: 'Rasikh Salam',
+    nationality: 'India',
+    isOverseas: false,
+    age: 25,
+    iplFranchiseHistory: ['MI', 'KKR', 'DC', 'RCB'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 11, wickets: 9, economy: 10.65 },
+    recentPerformance: 'Skiddy uncapped death-overs bowler.',
+    attributes: { powerHitting: 20, anchoring: 14, finishing: 18, paceBowling: 80, spinBowling: 5, deathBowling: 84, fielding: 78, experience: 64, consistency: 77, recentForm: 83 }
+  },
+  {
+    id: 'p_yash_dayal',
+    name: 'Yash Dayal',
+    nationality: 'India',
+    isOverseas: false,
+    age: 28,
+    iplFranchiseHistory: ['GT', 'RCB'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler', 'Swing Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Left-arm fast-medium',
+    basePriceLakhs: 50,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 28, wickets: 28, bowlingAvg: 33.43, economy: 9.48, bowlingStrikeRate: 21.1 },
+    recentPerformance: 'Resilient left-arm pacer trusted with final-over defenses.',
+    attributes: { powerHitting: 14, anchoring: 12, finishing: 14, paceBowling: 82, spinBowling: 5, deathBowling: 84, fielding: 76, experience: 74, consistency: 80, recentForm: 84 }
+  },
+  {
+    id: 'p_swapnil',
+    name: 'Swapnil Singh',
+    nationality: 'India',
+    isOverseas: false,
+    age: 34,
+    iplFranchiseHistory: ['PBKS', 'LSG', 'RCB'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Finger Spin', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'RCB',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 14, wickets: 7, economy: 8.64 },
+    recentPerformance: 'Domestic left-arm spinning all-rounder.',
+    attributes: { powerHitting: 58, anchoring: 52, finishing: 60, paceBowling: 5, spinBowling: 76, deathBowling: 60, fielding: 78, experience: 76, consistency: 78, recentForm: 79 }
+  },
+  {
+    id: 'p_mohsin',
+    name: 'Mohsin Khan',
+    nationality: 'India',
+    isOverseas: false,
+    age: 27,
+    iplFranchiseHistory: ['MI', 'LSG'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Left-arm medium-fast',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 0.96,
+    stats: { matches: 24, wickets: 27, bowlingAvg: 24.44, economy: 8.51, bowlingStrikeRate: 17.2 },
+    recentPerformance: 'Tall left-arm uncapped pacer with sharp bounce.',
+    attributes: { powerHitting: 18, anchoring: 14, finishing: 18, paceBowling: 83, spinBowling: 5, deathBowling: 84, fielding: 74, experience: 72, consistency: 81, recentForm: 81 }
+  },
+  {
+    id: 'p_ankul',
+    name: 'Anukul Roy',
+    nationality: 'India',
+    isOverseas: false,
+    age: 27,
+    iplFranchiseHistory: ['MI', 'KKR'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Finger Spin'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 11, wickets: 5, economy: 7.77 },
+    recentPerformance: 'Elite outfielder and tidy left-arm spin option.',
+    attributes: { powerHitting: 62, anchoring: 56, finishing: 65, paceBowling: 5, spinBowling: 75, deathBowling: 58, fielding: 92, experience: 68, consistency: 77, recentForm: 78 }
+  },
+  {
+    id: 'p_badoni',
+    name: 'Ayush Badoni',
+    nationality: 'India',
+    isOverseas: false,
+    age: 26,
+    iplFranchiseHistory: ['LSG'],
+    role: 'Batter',
+    tacticalTags: ['Middle Order', 'Finisher', 'Part-time Bowl'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 42, runs: 634, battingAvg: 24.38, strikeRate: 134.04, halfCenturies: 4 },
+    recentPerformance: 'Versatile uncapped middle-order finisher.',
+    attributes: { powerHitting: 82, anchoring: 78, finishing: 84, paceBowling: 5, spinBowling: 36, deathBowling: 5, fielding: 84, experience: 74, consistency: 80, recentForm: 82 }
+  },
+  {
+    id: 'p_ramandeep',
+    name: 'Ramandeep Singh',
+    nationality: 'India',
+    isOverseas: false,
+    age: 28,
+    iplFranchiseHistory: ['MI', 'KKR'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium',
+    basePriceLakhs: 30,
+    cappedStatus: 'Capped',
+    priorFranchise: 'KKR',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.02,
+    stats: { matches: 20, runs: 170, strikeRate: 170.00, wickets: 6 },
+    recentPerformance: 'Explosive late-overs striker and athletic boundary catcher.',
+    attributes: { powerHitting: 88, anchoring: 64, finishing: 89, paceBowling: 58, spinBowling: 5, deathBowling: 48, fielding: 94, experience: 72, consistency: 79, recentForm: 85 }
+  },
+  {
+    id: 'p_rizvi',
+    name: 'Sameer Rizvi',
+    nationality: 'India',
+    isOverseas: false,
+    age: 22,
+    iplFranchiseHistory: ['CSK', 'DC'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Finisher', 'Middle Order'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'DC',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 8, runs: 51, strikeRate: 118.60 },
+    recentPerformance: 'Clean young domestic spin-hitter.',
+    attributes: { powerHitting: 85, anchoring: 64, finishing: 82, paceBowling: 5, spinBowling: 18, deathBowling: 5, fielding: 80, experience: 56, consistency: 72, recentForm: 79 }
+  },
+  {
+    id: 'p_vyshak',
+    name: 'Vyshak Vijaykumar',
+    aliases: ['Vijaykumar Vyshak'],
+    nationality: 'India',
+    isOverseas: false,
+    age: 29,
+    iplFranchiseHistory: ['RCB', 'PBKS'],
+    role: 'Fast Bowler',
+    tacticalTags: ['Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 11, wickets: 13, bowlingAvg: 30.85, economy: 10.17 },
+    recentPerformance: 'Hard-length domestic pacer with wide slower balls.',
+    attributes: { powerHitting: 18, anchoring: 14, finishing: 18, paceBowling: 79, spinBowling: 5, deathBowling: 82, fielding: 78, experience: 68, consistency: 77, recentForm: 80 }
+  },
+  {
+    id: 'p_anuj',
+    name: 'Anuj Rawat',
+    nationality: 'India',
+    isOverseas: false,
+    age: 26,
+    iplFranchiseHistory: ['RR', 'RCB', 'GT'],
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Middle Order', 'Finisher'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Does not bowl',
+    basePriceLakhs: 30,
+    cappedStatus: 'Uncapped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 24, runs: 318, battingAvg: 19.88, strikeRate: 119.10 },
+    recentPerformance: 'Left-handed domestic keeper-batter.',
+    attributes: { powerHitting: 76, anchoring: 70, finishing: 77, paceBowling: 5, spinBowling: 5, deathBowling: 5, fielding: 84, experience: 68, consistency: 74, recentForm: 76 }
+  },
+  {
+    id: 'p_shardul',
+    name: 'Shardul Thakur',
+    nationality: 'India',
+    isOverseas: false,
+    age: 34,
+    iplFranchiseHistory: ['PBKS', 'DC', 'KKR', 'CSK', 'LSG'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler', 'Finisher'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'LSG',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.0,
+    stats: { matches: 95, wickets: 94, bowlingAvg: 30.52, economy: 9.22, runs: 307 },
+    recentPerformance: 'Partnership-breaking Indian seam all-rounder.',
+    attributes: { powerHitting: 66, anchoring: 48, finishing: 70, paceBowling: 81, spinBowling: 5, deathBowling: 78, fielding: 82, experience: 90, consistency: 77, recentForm: 80 }
+  },
+  {
+    id: 'p_will_jacks',
+    name: 'Will Jacks',
+    nationality: 'England',
+    isOverseas: true,
+    age: 27,
+    iplFranchiseHistory: ['RCB', 'MI'],
+    role: 'Batting All-rounder',
+    tacticalTags: ['Opener', 'Top Order', 'Finger Spin'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    priorFranchise: 'MI',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.99,
+    stats: { matches: 8, runs: 230, battingAvg: 32.86, strikeRate: 175.57, centuries: 1, wickets: 2 },
+    recentPerformance: 'Explosive top-order boundary hitter and handy powerplay off-spinner.',
+    attributes: { powerHitting: 92, anchoring: 74, finishing: 80, paceBowling: 5, spinBowling: 68, deathBowling: 5, fielding: 88, experience: 79, consistency: 79, recentForm: 86 }
+  },
+  {
+    id: 'p_omarzai',
+    name: 'Azmatullah Omarzai',
+    nationality: 'Afghanistan',
+    isOverseas: true,
+    age: 25,
+    iplFranchiseHistory: ['GT', 'PBKS'],
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Swing Bowler', 'Powerplay Bowler', 'Middle Order'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'PBKS',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.03,
+    stats: { matches: 7, runs: 42, wickets: 4, economy: 8.85 },
+    recentPerformance: 'ICC ODI Cricketer-caliber swing-bowling all-rounder.',
+    attributes: { powerHitting: 80, anchoring: 72, finishing: 78, paceBowling: 82, spinBowling: 5, deathBowling: 74, fielding: 84, experience: 80, consistency: 82, recentForm: 88 }
+  },
+  {
+    id: 'p_rutherford',
+    name: 'Sherfane Rutherford',
+    nationality: 'West Indies',
+    isOverseas: true,
+    age: 27,
+    iplFranchiseHistory: ['DC', 'RCB', 'KKR', 'GT'],
+    role: 'Batter',
+    tacticalTags: ['Finisher', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    priorFranchise: 'GT',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.01,
+    stats: { matches: 10, runs: 106, strikeRate: 135.90 },
+    recentPerformance: 'Left-handed middle-overs power hitter in strong T20I form.',
+    attributes: { powerHitting: 90, anchoring: 68, finishing: 88, paceBowling: 36, spinBowling: 5, deathBowling: 20, fielding: 82, experience: 79, consistency: 77, recentForm: 85 }
+  }
+];
+
+const VERIFIED_BY_NORM_NAME = new Map<string, VerifiedSeed>();
+for (const seed of VERIFIED_SEEDS) {
+  VERIFIED_BY_NORM_NAME.set(normalizeName(seed.name), seed);
+  for (const alias of seed.aliases ?? []) {
+    VERIFIED_BY_NORM_NAME.set(normalizeName(alias), seed);
+  }
+}
+
+// Known Spinners & Fast Bowlers in Mock_list_acfe5d4d.txt outside VERIFIED_SEEDS so role mapping is accurate
+const KNOWN_SPINNERS = new Set([
+  'allah ghazanfar',
+  'm siddharth',
+  'harsh dubey',
+  'raghu sharma',
+  'ajeet',
+  'mujeeb rahman',
+  'akeal hosein',
+  'mohammad waqar salamkheil',
+  'qais ahmad',
+  'rishad hossain',
+  'viyaskanth vijayakanth',
+  'karn sharma',
+  'kumar kartikeya singh',
+  'prashant solanki',
+  'shivam shukla',
+  'vignesh puthur',
+  'wahidullah zadran',
+  'yash raj punja',
+  'manav suthar',
+  'digvesh rathi',
+  'mayank markande',
+  'shreyas gopal',
+  'zeeshan ansari',
+  'murugan ashwin',
+  'pravin dubey',
+  'kc cariappa',
+  'himanshu sharma',
+  'mohit rathee'
+]);
+
+const KNOWN_OPENERS = new Set([
+  'prithvi shaw',
+  'ben duckett',
+  'finn allen',
+  'pathum nissanka',
+  'reeza hendricks',
+  'sediqullah atal',
+  'matthew breetzke',
+  'mitchell owen',
+  'priyansh arya',
+  'vaibhav suryavanshi',
+  'ayush mhatre',
+  'atharva taide',
+  'anmolpreet singh',
+  'kusal perera',
+  'kusal mendis',
+  'tim seifert',
+  'tom banton',
+  'urvil patel',
+  'harnoor pannu'
+]);
+
+const KNOWN_FINISHERS = new Set([
+  'sarfaraz khan',
+  'shahrukh khan',
+  'abhinav manohar',
+  'donovan ferreira',
+  'lhuan-dre pretorious',
+  'mahipal lomror',
+  'cameron green',
+  'jamie overton',
+  'corbin bosch',
+  'dasun shanaka',
+  'daniel sams',
+  'matthew short',
+  'jason holder',
+  'liam dawson',
+  'kyle mayers',
+  'roston chase',
+  'robin minz',
+  'vishnu vinod',
+  'salman nizar'
+]);
+
+const KNOWN_PARTIAL_AVAILABILITY = new Set([
+  'gus atkinson',
+  'jamie smith',
+  'ben duckett',
+  'joshua tongue',
+  'matthew potts',
+  'olly stone',
+  'saqib mahmood',
+  'william orourke',
+  'steve smith',
+  'jhye richardson',
+  'mustafizur rahman',
+  'taskin ahmed',
+  'shoriful islam',
+  'md shoriful islam',
+  'nahid rana',
+  'tanzim hasan sakib'
+]);
+
+const KNOWN_NATIONAL_REGULARS = new Set([
+  'daryl mitchell',
+  'matt henry',
+  'jacob duffy',
+  'ben dwarshuis',
+  'michael bracewell',
+  'kyle jamieson',
+  'lungisani ngidi',
+  'adam milne',
+  'alzarri joseph',
+  'naveen ul haq',
+  'shai hope',
+  'kusal mendis',
+  'pathum nissanka',
+  'charith asalanka',
+  'kamindu mendis',
+  'brydon carse',
+  'jacob bethell',
+  'fazalhaq farooqi',
+  'spencer johnson',
+  'mujeeb rahman',
+  'akeal hosein',
+  'dunith wellalage',
+  'roston chase',
+  'bevon-john jacobs',
+  'cooper connolly'
+]);
+
+interface ParsedListEntry {
+  setName: string;
+  originalSetName: string;
+  name: string;
+  rawRole: 'Batsman' | 'Bowler' | 'All-Rounder' | 'Wicket-Keeper';
+  isOS: boolean;
+  baseLakhs: number;
+  cappedOverride?: CappedStatus;
+}
+
+function parseMegaAuctionFile(): { setOrder: string[]; entries: ParsedListEntry[] } {
+  const filePath = path.resolve(process.cwd(), 'public', 'assets', 'aistudio', 'Mock_list_acfe5d4d.txt');
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const setOrder: string[] = [];
+  const entries: ParsedListEntry[] = [];
+  let currentSet = '';
+
+  const parseChunk = (text: string, setName: string) => {
+    const re = /(.+?)(Batsman|Bowler|All-Rounder|Wicket-Keeper)\s*(OS)?\s*(\d+(?:\.\d+)?)\s*(Cr|L)\s*Base/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      const name = m[1].trim();
+      if (EXCLUDED_NORMALIZED_NAMES.has(normalizeName(name))) {
+        continue;
+      }
+      const rawRole = m[2] as ParsedListEntry['rawRole'];
+      const isOS = Boolean(m[3]);
+      const val = parseFloat(m[4]);
+      const unit = m[5];
+      const baseLakhs = unit === 'Cr' ? Math.round(val * 100) : Math.round(val);
+      entries.push({ setName, originalSetName: setName, name, rawRole, isOS, baseLakhs });
+    }
+  };
+
+  for (const line of lines) {
+    const headerMatch = line.match(/^([A-Za-z0-9 ]+?)\s*\(\d+\s*players\)\s*(.*)$/);
+    if (headerMatch) {
+      currentSet = headerMatch[1].trim();
+      setOrder.push(currentSet);
+      if (headerMatch[2]) {
+        parseChunk(headerMatch[2], currentSet);
+      }
+    } else if (currentSet) {
+      parseChunk(line, currentSet);
+    }
+  }
+
+  // Order Set 4 right after Set 3, followed by Set 5
+  const set4Idx = setOrder.indexOf('Set 4');
+  if (set4Idx !== -1 && !setOrder.includes('Set 5')) {
+    setOrder.splice(set4Idx + 1, 0, 'Set 5');
+  } else if (!setOrder.includes('Set 5')) {
+    setOrder.push('Set 5');
+  }
+
+  // Apply explicit set & slot swaps while keeping each player's base price intact
+  const swapPairs: Array<[string, string]> = [
+    ['lockie ferguson', 'cameron green'],
+    ['marcus stoinis', 'abhishek sharma'],
+    ['sam curran', 'tilak varma'],
+    ['shimron hetmyer', 'devdutt padikkal']
+  ];
+
+  for (const [normA, normB] of swapPairs) {
+    const idxA = entries.findIndex((e) => normalizeName(e.name) === normA);
+    const idxB = entries.findIndex((e) => normalizeName(e.name) === normB);
+    if (idxA !== -1 && idxB !== -1) {
+      const entryA = entries[idxA];
+      const entryB = entries[idxB];
+      const setA = entryA.setName;
+      const setB = entryB.setName;
+      entries[idxA] = { ...entryB, setName: setA };
+      entries[idxB] = { ...entryA, setName: setB };
+    }
+  }
+
+  // Apply explicit set moves, base price updates, and capped status overrides
+  const entryUpdates: Record<
+    string,
+    { setName?: string; baseLakhs?: number; cappedOverride?: CappedStatus }
+  > = {
+    // Move from Set 4 to Set 3 (Eshan Malinga at 1.5 Cr and Capped)
+    'yash thakur': { setName: 'Set 3' },
+    'suryansh shedge': { setName: 'Set 3' },
+    'ramandeep singh': { setName: 'Set 3' },
+    'harsh dubey': { setName: 'Set 3' },
+    'donovan ferreira': { setName: 'Set 3', baseLakhs: 150 },
+    'eshan malinga': { setName: 'Set 3', baseLakhs: 150, cappedOverride: 'Capped' },
+
+    // Move to new Set 5 with 75 L base price
+    'ashutosh sharma': { setName: 'Set 5', baseLakhs: 75 },
+    'ayush badoni': { setName: 'Set 5', baseLakhs: 75 },
+    'ayush mhatre': { setName: 'Set 5', baseLakhs: 75 },
+    'kumar kushagra': { setName: 'Set 5', baseLakhs: 75 },
+    'nehal wadhera': { setName: 'Set 5', baseLakhs: 75 },
+    'prabhsimran singh': { setName: 'Set 5', baseLakhs: 75 },
+    'priyansh arya': { setName: 'Set 5', baseLakhs: 75 },
+    'rasikh salam': { setName: 'Set 5', baseLakhs: 75 },
+    'shashank singh': { setName: 'Set 5', baseLakhs: 75 },
+    'suyash sharma': { setName: 'Set 5', baseLakhs: 75 },
+    'urvil patel': { setName: 'Set 5', baseLakhs: 75 },
+    'r sai kishore': { setName: 'Set 5', baseLakhs: 75 },
+    'shahbaz ahmed': { setName: 'Set 5', baseLakhs: 75 },
+
+    // Move from Set 4 to Set 2 with 2.00 Cr base price and mark Capped
+    'vaibhav suryavanshi': { setName: 'Set 2', baseLakhs: 200, cappedOverride: 'Capped' },
+    'prince yadav': { setName: 'Set 2', baseLakhs: 200, cappedOverride: 'Capped' },
+    'naman dhir': { setName: 'Set 2', baseLakhs: 200, cappedOverride: 'Capped' },
+    'manav suthar': { setName: 'Set 2', baseLakhs: 200, cappedOverride: 'Capped' },
+    'gurnoor brar': { setName: 'Set 2', baseLakhs: 200, cappedOverride: 'Capped' },
+    'anshul kamboj': { setName: 'Set 2', baseLakhs: 200, cappedOverride: 'Capped' },
+
+    // Move from Set 3/Set 2 to Set 1 with 2.00 Cr base price
+    'harshit rana': { setName: 'Set 1', baseLakhs: 200 },
+    'jitesh sharma': { setName: 'Set 1', baseLakhs: 200 },
+    'nitish kumar reddy': { setName: 'Set 1', baseLakhs: 200 },
+
+    // Increase Base price to 2.00 Cr in Set 2
+    'corbin bosch': { baseLakhs: 200 },
+    'dewald brevis': { baseLakhs: 200 },
+    'jacob bethell': { baseLakhs: 200 },
+    'jamie overton': { baseLakhs: 200 },
+    'nathan ellis': { baseLakhs: 200 },
+    'ryan rickelton': { baseLakhs: 200 },
+    'xavier bartlett': { baseLakhs: 200 },
+
+    // Move Shimron Hetmyer to BA1 and Lockie Ferguson to FA1
+    'shimron hetmyer': { setName: 'BA1' },
+    'lockie ferguson': { setName: 'FA1' }
+  };
+
+  for (let i = 0; i < entries.length; i++) {
+    const norm = normalizeName(entries[i].name);
+    const update = entryUpdates[norm];
+    if (update) {
+      entries[i] = {
+        ...entries[i],
+        setName: update.setName ?? entries[i].setName,
+        baseLakhs: update.baseLakhs ?? entries[i].baseLakhs,
+        cappedOverride: update.cappedOverride ?? entries[i].cappedOverride
+      };
+    }
+  }
+
+  // Move remaining Set 2 players still at 75 L base price into Set 5
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i].setName === 'Set 2' && entries[i].baseLakhs === 75) {
+      entries[i] = { ...entries[i], setName: 'Set 5' };
+    }
+  }
+
+  // Everyone in Set 3 except 1.50 Cr players gets 50 L base price
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i].setName === 'Set 3' && entries[i].baseLakhs !== 150) {
+      entries[i] = { ...entries[i], baseLakhs: 50 };
+    }
+  }
+
+  // Rename Set 5 -> Set 4 and Set 4 -> Set 5
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i].setName === 'Set 4') {
+      entries[i] = { ...entries[i], setName: 'Set 5' };
+    } else if (entries[i].setName === 'Set 5') {
+      entries[i] = { ...entries[i], setName: 'Set 4' };
+    }
+  }
+
+  // Rename Set 3 -> Set 4 and Set 4 -> Set 3
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i].setName === 'Set 3') {
+      entries[i] = { ...entries[i], setName: 'Set 4' };
+    } else if (entries[i].setName === 'Set 4') {
+      entries[i] = { ...entries[i], setName: 'Set 3' };
+    }
+  }
+
+  // Re-bucket entries strictly in setOrder sequence so List Sr. No. matches set order
+  const groupedEntries = setOrder.flatMap((setName) =>
+    entries.filter((entry) => entry.setName === setName)
+  );
+
+  return { setOrder, entries: groupedEntries };
+}
+
+function inferRole(entry: ParsedListEntry): PlayingRole {
+  const norm = normalizeName(entry.name);
+  if (entry.rawRole === 'Batsman') return 'Batter';
+  if (entry.rawRole === 'Wicket-Keeper') return 'Wicketkeeper Batter';
+  if (entry.rawRole === 'Bowler') {
+    if (
+      entry.setName.startsWith('SP') ||
+      entry.setName.startsWith('USP') ||
+      KNOWN_SPINNERS.has(norm)
+    ) {
+      return 'Spin Bowler';
+    }
+    return 'Fast Bowler';
+  }
+  // All-Rounder
+  if (
+    KNOWN_SPINNERS.has(norm) ||
+    entry.setName.startsWith('UAL') && norm.includes('shokeen') ||
+    norm.includes('mulani') ||
+    norm.includes('kotian') ||
+    norm.includes('santner') ||
+    norm.includes('dawson') ||
+    norm.includes('bracewell') ||
+    norm.includes('wellalage') ||
+    norm.includes('linde') ||
+    norm.includes('chase')
+  ) {
+    return 'Bowling All-rounder';
+  }
+  return entry.baseLakhs >= 100 ? 'Batting All-rounder' : 'Bowling All-rounder';
+}
+
+function inferTacticalTags(entry: ParsedListEntry, role: PlayingRole): TacticalRoleTag[] {
+  const norm = normalizeName(entry.name);
+  const tags: TacticalRoleTag[] = [];
+
+  if (KNOWN_OPENERS.has(norm)) tags.push('Opener', 'Top Order');
+  if (KNOWN_FINISHERS.has(norm)) tags.push('Finisher');
+
+  if (role === 'Batter' && tags.length === 0) {
+    tags.push(entry.baseLakhs >= 75 ? 'Top Order' : 'Middle Order');
+    if (entry.setName.startsWith('BA')) tags.push('Middle Order');
+  } else if (role === 'Wicketkeeper Batter' && tags.length === 0) {
+    tags.push('Middle Order');
+  } else if (role === 'Fast Bowler') {
+    tags.push('Powerplay Bowler');
+    if (entry.baseLakhs >= 75 || entry.setName === 'FA1' || entry.setName === 'FA2') {
+      tags.push('Death Bowler');
+    }
+  } else if (role === 'Spin Bowler') {
+    tags.push(norm.includes('mystery') || norm.includes('ghazanfar') || norm.includes('mujeeb') ? 'Mystery Spin' : 'Wrist Spin');
+  } else if (role.includes('All-rounder')) {
+    if (tags.length === 0) tags.push('Middle Order');
+    if (role === 'Bowling All-rounder' && !tags.includes('Finger Spin')) {
+      tags.push(KNOWN_SPINNERS.has(norm) ? 'Finger Spin' : 'Powerplay Bowler');
+    }
+  }
+  return tags;
+}
+
+function inferAvailabilityAndForm(entry: ParsedListEntry): {
+  status: NationalAvailabilityStatus;
+  score: number;
+  recentForm: number;
+} {
+  const norm = normalizeName(entry.name);
+
+  if (KNOWN_PARTIAL_AVAILABILITY.has(norm)) {
+    return {
+      status: 'Partial Availability Risk',
+      score: 0.88,
+      recentForm: 80
+    };
+  }
+  if (KNOWN_NATIONAL_REGULARS.has(norm)) {
+    return {
+      status: 'Active National Regular',
+      score: 1.03,
+      recentForm: entry.baseLakhs >= 150 ? 85 : 81
+    };
+  }
+  const hotYoung =
+    norm.includes('vaibhav suryavanshi') ||
+    norm.includes('priyansh arya') ||
+    norm.includes('ayush mhatre') ||
+    norm.includes('urvil patel') ||
+    norm.includes('musheer khan') ||
+    norm.includes('digvesh rathi') ||
+    norm.includes('vipraj nigam');
+
+  if (
+    !entry.isOS &&
+    entry.cappedOverride !== 'Capped' &&
+    (entry.originalSetName.startsWith('U') || entry.originalSetName === 'Set 4')
+  ) {
+    // Uncapped domestic emerging stars
+    return {
+      status: 'Uncapped Domestic',
+      score: 1.0,
+      recentForm: hotYoung ? 86 : 74
+    };
+  }
+  if (!entry.isOS && entry.cappedOverride === 'Capped') {
+    return {
+      status: 'Active Squad / Fringe',
+      score: 1.01,
+      recentForm: hotYoung ? 86 : entry.baseLakhs >= 150 ? 81 : 78
+    };
+  }
+  if (entry.isOS) {
+    return {
+      status: 'Active Squad / Fringe',
+      score: 0.97,
+      recentForm: entry.baseLakhs >= 150 ? 81 : 76
+    };
+  }
+  return {
+    status: 'Active Squad / Fringe',
+    score: 0.99,
+    recentForm: entry.baseLakhs >= 100 ? 80 : 75
+  };
+}
+
+function buildCatalogAttributes(
+  entry: ParsedListEntry,
+  role: PlayingRole,
+  tags: TacticalRoleTag[],
+  recentForm: number
+): PlayerAttributes {
+  const tierBoost =
+    entry.baseLakhs >= 200
+      ? 11
+      : entry.baseLakhs >= 100
+        ? 7
+        : entry.baseLakhs >= 50
+          ? 3
+          : -2;
+
+  const isBat = role === 'Batter' || role === 'Wicketkeeper Batter';
+  const isAll = role === 'Batting All-rounder' || role === 'Bowling All-rounder';
+  const isPace = role === 'Fast Bowler' || (isAll && !tags.includes('Finger Spin'));
+  const isSpin = role === 'Spin Bowler' || (isAll && tags.includes('Finger Spin'));
+
+  return {
+    powerHitting: isBat ? 76 + tierBoost : isAll ? 73 + tierBoost : 24,
+    anchoring: isBat ? 73 + tierBoost : isAll ? 65 + tierBoost : 18,
+    finishing: tags.includes('Finisher') ? 79 + tierBoost : isBat ? 68 + tierBoost : 24,
+    paceBowling: role === 'Fast Bowler' ? 76 + tierBoost : isAll && isPace ? 69 + tierBoost : 8,
+    spinBowling: role === 'Spin Bowler' ? 76 + tierBoost : isAll && isSpin ? 69 + tierBoost : 8,
+    deathBowling: tags.includes('Death Bowler') ? 77 + tierBoost : role === 'Fast Bowler' ? 68 + tierBoost : 14,
+    fielding: role === 'Wicketkeeper Batter' ? 80 : 75 + Math.max(0, tierBoost),
+    experience: entry.baseLakhs >= 150 ? 84 : entry.baseLakhs >= 75 ? 76 : 62,
+    consistency: 71 + tierBoost,
+    recentForm
+  };
+}
+
+const { setOrder: MEGA_SET_ORDER, entries: PARSED_MEGA_ENTRIES } = parseMegaAuctionFile();
+
+export const SET_ORDER: AuctionSet[] = MEGA_SET_ORDER;
+
+const BUILT_PROFILES: PlayerProfile[] = [];
+const MEGA_ELIGIBILITY: Record<string, SeasonEligibility> = {};
+const MOCK_2026_ELIGIBILITY: Record<string, SeasonEligibility> = {};
+
+const seenIds = new Set<string>();
+
+PARSED_MEGA_ENTRIES.forEach((entry, index) => {
+  const norm = normalizeName(entry.name);
+  if (EXCLUDED_NORMALIZED_NAMES.has(norm)) return;
+
+  const verified = VERIFIED_BY_NORM_NAME.get(norm);
+  const iccInfo = ICC_T20_RANKINGS_BY_NAME[norm];
+  const lastYearForm =
+    iccInfo?.lastYearForm ??
+    LAST_YEAR_FORM_OVERRIDES[norm] ??
+    (verified ? Math.max(60, verified.attributes.recentForm - 1) : 74);
+  const customOverride = CUSTOM_FAIR_PRICE_RANGES[norm];
+  const isPremium =
+    customOverride?.tier1 !== undefined
+      ? customOverride.tier1
+      : PREMIUM_MARQUEE_NAMES.has(norm) ||
+        (iccInfo !== undefined && iccInfo.rank <= 3 && lastYearForm >= 93);
+  const defaultCapped: CappedStatus =
+    entry.originalSetName.startsWith('U') || entry.originalSetName === 'Set 4'
+      ? 'Uncapped'
+      : 'Capped';
+  const cappedStatus: CappedStatus =
+    entry.cappedOverride ?? verified?.cappedStatus ?? defaultCapped;
+
+  if (verified) {
+    if (seenIds.has(verified.id)) return;
+    seenIds.add(verified.id);
+
+    const base = nullStats();
+    const profile: PlayerProfile = {
+      id: verified.id,
+      name: entry.name,
+      nationality: verified.nationality,
+      isOverseas: entry.isOS,
+      age: verified.age,
+      iplFranchiseHistory: verified.iplFranchiseHistory,
+      role: verified.role,
+      tacticalTags: verified.tacticalTags,
+      battingStyle: verified.battingStyle,
+      bowlingStyle: verified.bowlingStyle,
+      defaultBasePriceLakhs: entry.baseLakhs,
+      dataOrigin: 'VERIFIED_PROFILE',
+      dataNote:
+        'Verified cricketer profile & career IPL baseline stats. Unrecorded split metrics remain Unavailable.',
+      nationalTeamStatus: verified.nationalTeamStatus,
+      nationalAvailabilityScore: verified.nationalAvailabilityScore,
+      iccT20Rank: iccInfo?.rank ?? null,
+      iccT20Category: iccInfo?.category ?? null,
+      lastYearForm,
+      isPremiumMarqueeTier: isPremium,
+      customFairPriceMinLakhs: customOverride?.minLakhs ?? null,
+      customFairPriceMaxLakhs: customOverride?.maxLakhs ?? null,
+      stats: { ...base, ...verified.stats },
+      recentPerformance: verified.recentPerformance,
+      attributes: verified.attributes
+    };
+    BUILT_PROFILES.push(profile);
+
+    MEGA_ELIGIBILITY[profile.id] = {
+      seasonId: 'MEGA_AUCTION',
+      playerId: profile.id,
+      isEligible: true,
+      cappedStatus,
+      auctionSet: entry.setName,
+      basePriceLakhs: entry.baseLakhs,
+      priorFranchise: verified.priorFranchise,
+      eligibilityNote: `Listed in ${entry.setName} at ${entry.baseLakhs >= 100 ? `₹${(entry.baseLakhs / 100).toFixed(2)} Cr` : `₹${entry.baseLakhs} L`} base.`
+    };
+
+    MOCK_2026_ELIGIBILITY[profile.id] = {
+      seasonId: 'MOCK_2026',
+      playerId: profile.id,
+      isEligible: true,
+      cappedStatus,
+      auctionSet: entry.setName,
+      basePriceLakhs: entry.baseLakhs,
+      priorFranchise: verified.priorFranchise,
+      eligibilityNote: `2026 Mock Auction open-market entry (${entry.setName}).`
+    };
+    return;
+  }
+
+  // Non-verified catalog entry from Mock_list_acfe5d4d.txt — keep career stats null (Unavailable)
+  const id = `cat_${String(index + 1).padStart(3, '0')}`;
+  seenIds.add(id);
+  const role = inferRole(entry);
+  const tags = inferTacticalTags(entry, role);
+  const avail = inferAvailabilityAndForm(entry);
+
+  const profile: PlayerProfile = {
+    id,
+    name: entry.name,
+    nationality: entry.isOS ? 'Overseas' : 'India',
+    isOverseas: entry.isOS,
+    age: null,
+    iplFranchiseHistory: [],
+    role,
+    tacticalTags: tags,
+    battingStyle: 'Right-hand bat',
+    bowlingStyle:
+      role === 'Fast Bowler'
+        ? 'Right-arm fast-medium'
+        : role === 'Spin Bowler'
+          ? 'Legbreak / Offbreak'
+          : role.includes('All-rounder')
+            ? 'All-round bowling'
+            : 'Does not bowl',
+    defaultBasePriceLakhs: entry.baseLakhs,
+    dataOrigin: 'CATALOG_ENTRY',
+    dataNote:
+      'Auction list player entry (career IPL split statistics unavailable locally — never fabricated).',
+    nationalTeamStatus: avail.status,
+    nationalAvailabilityScore: avail.score,
+    iccT20Rank: iccInfo?.rank ?? null,
+    iccT20Category: iccInfo?.category ?? null,
+    lastYearForm: iccInfo?.lastYearForm ?? avail.recentForm,
+    isPremiumMarqueeTier: isPremium,
+    customFairPriceMinLakhs: customOverride?.minLakhs ?? null,
+    customFairPriceMaxLakhs: customOverride?.maxLakhs ?? null,
+    stats: nullStats(),
+    recentPerformance: `${avail.status} · ${entry.setName} pool evaluation driven by form & availability rating.`,
+    attributes: buildCatalogAttributes(entry, role, tags, avail.recentForm)
+  };
+  BUILT_PROFILES.push(profile);
+
+  MEGA_ELIGIBILITY[id] = {
+    seasonId: 'MEGA_AUCTION',
+    playerId: id,
+    isEligible: true,
+    cappedStatus,
+    auctionSet: entry.setName,
+    basePriceLakhs: entry.baseLakhs,
+    priorFranchise: null,
+    eligibilityNote: `Listed in ${entry.setName} at ${entry.baseLakhs >= 100 ? `₹${(entry.baseLakhs / 100).toFixed(2)} Cr` : `₹${entry.baseLakhs} L`} base.`
+  };
+
+  MOCK_2026_ELIGIBILITY[id] = {
+    seasonId: 'MOCK_2026',
+    playerId: id,
+    isEligible: true,
+    cappedStatus,
+    auctionSet: entry.setName,
+    basePriceLakhs: entry.baseLakhs,
+    priorFranchise: null,
+    eligibilityNote: `2026 Mock Auction open-market entry (${entry.setName}).`
+  };
+});
+
+export const PLAYER_PROFILES: PlayerProfile[] = BUILT_PROFILES;
+
+export const SEASON_ELIGIBILITY_TABLE: Record<AuctionMode, Record<string, SeasonEligibility>> = {
+  MEGA_AUCTION: MEGA_ELIGIBILITY,
+  MOCK_2026: MOCK_2026_ELIGIBILITY
+};
+
+export const PLAYER_BY_ID: Record<string, PlayerProfile> = Object.fromEntries(
+  PLAYER_PROFILES.map((p) => [p.id, p])
+);
+
+export function getCatalogPlayersForMode(
+  mode: AuctionMode
+): Omit<AuctionPlayer, 'fairMarketValueLakhs' | 'salaryCapLakhs'>[] {
+  const eligMap = SEASON_ELIGIBILITY_TABLE[mode];
+  return PLAYER_PROFILES.filter((p) => eligMap[p.id]?.isEligible).map((p) => ({
+    ...p,
+    eligibility: eligMap[p.id]
+  }));
+}

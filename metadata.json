@@ -1,0 +1,6 @@
+{
+  "name": "IPL AI Auction Simulator",
+  "description": "Playable IPL cricket player auction simulator where one human manager competes against nine independent AI franchises with configurable rules, valuation models, squad optimization, venue intelligence, save/resume, and full AI simulations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
