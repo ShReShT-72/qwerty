@@ -1,12 +1,12 @@
 import { Play, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
-import type { AuctionMode, AuctionResultsReport } from '../../shared/types.ts';
+import type { AuctionResultsReport } from '../../shared/types.ts';
 import { IPL_VENUES } from '../../data/venues.ts';
 import { api } from '../api.ts';
 import { ResultsView } from './ResultsView.tsx';
 
 export function SimulatorView() {
-  const [mode, setMode] = useState<AuctionMode>('MEGA_AUCTION');
+  const mode = 'MEGA_AUCTION' as const;
   const [seed, setSeed] = useState<number>(202601);
   const [venueId, setVenueId] = useState<string>('wankhede');
   const [venueImpact, setVenueImpact] = useState<boolean>(true);
@@ -50,18 +50,10 @@ export function SimulatorView() {
       <section className="rounded-xl border border-white/[0.08] bg-[#0B111E] p-5">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
           <div>
-            <label htmlFor="sim-mode" className="block text-xs font-medium text-slate-300">
-              Auction Mode
-            </label>
-            <select
-              id="sim-mode"
-              value={mode}
-              onChange={(e) => setMode(e.target.value as AuctionMode)}
-              className="mt-1.5 w-full rounded-lg border border-white/15 bg-[#050811] px-3 py-2.5 text-xs text-white"
-            >
-              <option value="MEGA_AUCTION">Mega Auction (₹120 Cr / 18–25)</option>
-              <option value="MOCK_2026">2026 Mock Auction (₹100 Cr / 16–22)</option>
-            </select>
+            <span className="block text-xs font-medium text-slate-300">Auction Format</span>
+            <div className="mt-1.5 w-full rounded-lg border border-white/10 bg-[#050811] px-3 py-2.5 text-xs font-semibold text-amber-300">
+              Mega Auction (₹120 Cr / 18–25)
+            </div>
           </div>
 
           <div>

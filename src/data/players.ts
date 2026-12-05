@@ -45,7 +45,9 @@ const EXCLUDED_NORMALIZED_NAMES = new Set([
   'ajinkya rahane',
   'rahane',
   'marco jansen',
-  'jansen'
+  'jansen',
+  'ks bharat',
+  'k s bharat'
 ]);
 
 // Tier-1 Superstars permitted above 20 Cr (up to 25 Cr cap); all others cap at 15 Cr
@@ -2929,6 +2931,30 @@ function parseMegaAuctionFile(): { setOrder: string[]; entries: ParsedListEntry[
     'ryan rickelton': { baseLakhs: 200 },
     'xavier bartlett': { baseLakhs: 200 },
 
+    // Increase Base price to 2.00 Cr in Set 1
+    'azmatullah omarzai': { baseLakhs: 200 },
+    'deepak chahar': { baseLakhs: 200 },
+    'dhruv jurel': { baseLakhs: 200 },
+    'glenn phillips': { baseLakhs: 200 },
+    'krunal pandya': { baseLakhs: 200 },
+    'mayank yadav': { baseLakhs: 200 },
+    'mitchell santner': { baseLakhs: 200 },
+    'prasidh krishna': { baseLakhs: 200 },
+    'rajat patidar': { baseLakhs: 200 },
+    'romario shepherd': { baseLakhs: 200 },
+    'rovman powell': { baseLakhs: 200 },
+    'sai sudharsan': { baseLakhs: 200 },
+    'sherfane rutherford': { baseLakhs: 200 },
+    'tristan stubbs': { baseLakhs: 200 },
+    'washington sundar': { baseLakhs: 200 },
+
+    // Set 1 players updated to 1.50 Cr base price
+    'avesh khan': { baseLakhs: 150 },
+    'harshal patel': { baseLakhs: 150 },
+    'khaleel ahmed': { baseLakhs: 150 },
+    'riyan parag': { baseLakhs: 150 },
+    'shardul thakur': { baseLakhs: 150 },
+
     // Move Shimron Hetmyer to BA1 and Lockie Ferguson to FA1
     'shimron hetmyer': { setName: 'BA1' },
     'lockie ferguson': { setName: 'FA1' }
@@ -2945,6 +2971,25 @@ function parseMegaAuctionFile(): { setOrder: string[]; entries: ParsedListEntry[
         cappedOverride: update.cappedOverride ?? entries[i].cappedOverride
       };
     }
+  }
+
+  // Change base price of each and every player in marquee to 2 Cr (200 lakhs)
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i].setName === 'Marquee Set 1') {
+      entries[i] = { ...entries[i], baseLakhs: 200 };
+    }
+  }
+
+  // Swap Anshul Kamboj (Set 2) and T. Natarajan (Set 1) keeping each player's base price
+  const idxKamboj = entries.findIndex((e) => normalizeName(e.name) === 'anshul kamboj');
+  const idxNatarajan = entries.findIndex((e) => normalizeName(e.name) === 't natarajan');
+  if (idxKamboj !== -1 && idxNatarajan !== -1) {
+    const kamboj = entries[idxKamboj];
+    const natarajan = entries[idxNatarajan];
+    const setK = kamboj.setName;
+    const setN = natarajan.setName;
+    entries[idxKamboj] = { ...natarajan, setName: setK };
+    entries[idxNatarajan] = { ...kamboj, setName: setN };
   }
 
   // Move remaining Set 2 players still at 75 L base price into Set 5
@@ -2979,9 +3024,72 @@ function parseMegaAuctionFile(): { setOrder: string[]; entries: ParsedListEntry[
     }
   }
 
-  // Re-bucket entries strictly in setOrder sequence so List Sr. No. matches set order
+  // Final post-rename set moves, role overrides, base price & capped updates
+  const finalEntryUpdates: Record<
+    string,
+    {
+      setName?: string;
+      baseLakhs?: number;
+      cappedOverride?: CappedStatus;
+      rawRoleOverride?: ParsedListEntry['rawRole'];
+    }
+  > = {
+    // Move David Miller to Marquee Set 1
+    'david miller': { setName: 'Marquee Set 1' },
+
+    // Change Finn Allen to Batter and move to BA1
+    'finn allen': { setName: 'BA1', rawRoleOverride: 'Batsman' },
+
+    // Move Ravi Bishnoi to Set 2
+    'ravi bishnoi': { setName: 'Set 2' },
+
+    // Move to Set 4 (Auqib Dar marked Capped at 2.00 Cr base)
+    'matheesha pathirana': { setName: 'Set 4' },
+    'auqib dar': { setName: 'Set 4', baseLakhs: 200, cappedOverride: 'Capped' },
+    'jacob duffy': { setName: 'Set 4' },
+    'jason holder': { setName: 'Set 4' },
+    'josh inglis': { setName: 'Set 4' },
+    'shai hope': { setName: 'Set 4' },
+    'tim seifert': { setName: 'Set 4' },
+    'cooper connolly': { setName: 'Set 4' },
+
+    // Move to Set 5
+    'atharva taide': { setName: 'Set 5' },
+    'shivang kumar': { setName: 'Set 5' },
+    'mukul choudhary': { setName: 'Set 5' },
+    'kartik sharma': { setName: 'Set 5' },
+    'ashok sharma': { setName: 'Set 5' },
+    'kartik tyagi': { setName: 'Set 5' },
+    'vignesh puthur': { setName: 'Set 5' },
+    'salil arora': { setName: 'Set 5' },
+    'sakib hussain': { setName: 'Set 5' },
+    'pvsatyanarayana raju': { setName: 'Set 5' },
+
+    // Move George Linde, Nathan Smith, and Roston Chase to AL2 (Smith & Chase at 2.00 Cr)
+    'george linde': { setName: 'AL2' },
+    'nathan smith': { setName: 'AL2', baseLakhs: 200 },
+    'roston chase': { setName: 'AL2', baseLakhs: 200 }
+  };
+
+  for (let i = 0; i < entries.length; i++) {
+    const norm = normalizeName(entries[i].name);
+    const update = finalEntryUpdates[norm];
+    if (update) {
+      entries[i] = {
+        ...entries[i],
+        setName: update.setName ?? entries[i].setName,
+        baseLakhs: update.baseLakhs ?? entries[i].baseLakhs,
+        cappedOverride: update.cappedOverride ?? entries[i].cappedOverride,
+        rawRole: update.rawRoleOverride ?? entries[i].rawRole
+      };
+    }
+  }
+
+  // Re-bucket entries strictly in setOrder sequence, arranged alphabetically within each set
   const groupedEntries = setOrder.flatMap((setName) =>
-    entries.filter((entry) => entry.setName === setName)
+    entries
+      .filter((entry) => entry.setName === setName)
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }))
   );
 
   return { setOrder, entries: groupedEntries };
@@ -3150,7 +3258,6 @@ export const SET_ORDER: AuctionSet[] = MEGA_SET_ORDER;
 
 const BUILT_PROFILES: PlayerProfile[] = [];
 const MEGA_ELIGIBILITY: Record<string, SeasonEligibility> = {};
-const MOCK_2026_ELIGIBILITY: Record<string, SeasonEligibility> = {};
 
 const seenIds = new Set<string>();
 
@@ -3222,16 +3329,6 @@ PARSED_MEGA_ENTRIES.forEach((entry, index) => {
       eligibilityNote: `Listed in ${entry.setName} at ${entry.baseLakhs >= 100 ? `₹${(entry.baseLakhs / 100).toFixed(2)} Cr` : `₹${entry.baseLakhs} L`} base.`
     };
 
-    MOCK_2026_ELIGIBILITY[profile.id] = {
-      seasonId: 'MOCK_2026',
-      playerId: profile.id,
-      isEligible: true,
-      cappedStatus,
-      auctionSet: entry.setName,
-      basePriceLakhs: entry.baseLakhs,
-      priorFranchise: verified.priorFranchise,
-      eligibilityNote: `2026 Mock Auction open-market entry (${entry.setName}).`
-    };
     return;
   }
 
@@ -3289,23 +3386,12 @@ PARSED_MEGA_ENTRIES.forEach((entry, index) => {
     eligibilityNote: `Listed in ${entry.setName} at ${entry.baseLakhs >= 100 ? `₹${(entry.baseLakhs / 100).toFixed(2)} Cr` : `₹${entry.baseLakhs} L`} base.`
   };
 
-  MOCK_2026_ELIGIBILITY[id] = {
-    seasonId: 'MOCK_2026',
-    playerId: id,
-    isEligible: true,
-    cappedStatus,
-    auctionSet: entry.setName,
-    basePriceLakhs: entry.baseLakhs,
-    priorFranchise: null,
-    eligibilityNote: `2026 Mock Auction open-market entry (${entry.setName}).`
-  };
 });
 
 export const PLAYER_PROFILES: PlayerProfile[] = BUILT_PROFILES;
 
 export const SEASON_ELIGIBILITY_TABLE: Record<AuctionMode, Record<string, SeasonEligibility>> = {
-  MEGA_AUCTION: MEGA_ELIGIBILITY,
-  MOCK_2026: MOCK_2026_ELIGIBILITY
+  MEGA_AUCTION: MEGA_ELIGIBILITY
 };
 
 export const PLAYER_BY_ID: Record<string, PlayerProfile> = Object.fromEntries(
@@ -3313,9 +3399,9 @@ export const PLAYER_BY_ID: Record<string, PlayerProfile> = Object.fromEntries(
 );
 
 export function getCatalogPlayersForMode(
-  mode: AuctionMode
-): Omit<AuctionPlayer, 'fairMarketValueLakhs' | 'salaryCapLakhs'>[] {
-  const eligMap = SEASON_ELIGIBILITY_TABLE[mode];
+  mode: AuctionMode = 'MEGA_AUCTION'
+): Omit<AuctionPlayer, 'fairMarketValueLakhs' | 'salaryCapLakhs' | 'urgentSalaryCapLakhs'>[] {
+  const eligMap = SEASON_ELIGIBILITY_TABLE[mode] ?? MEGA_ELIGIBILITY;
   return PLAYER_PROFILES.filter((p) => eligMap[p.id]?.isEligible).map((p) => ({
     ...p,
     eligibility: eligMap[p.id]

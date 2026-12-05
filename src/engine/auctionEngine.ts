@@ -15,13 +15,19 @@ import { FRANCHISES, FRANCHISE_BY_CODE } from '../data/franchises.ts';
 import { getCatalogPlayersForMode, SET_ORDER } from '../data/players.ts';
 import { VENUE_BY_ID } from '../data/venues.ts';
 import {
+  BID_EXTENSION_SECONDS,
   canFranchiseBid,
+  computeExtendedCountdownSeconds,
   formatLakhs,
   getCountdownSecondsForSpeed,
   getNextBidAmountLakhs
 } from './rules.ts';
 import { analyzeSquad } from './squadOptimizer.ts';
-import { computeFairMarketValueLakhs, computePlayerSalaryCapLakhs } from './valuation.ts';
+import {
+  computeFairMarketValueLakhs,
+  computePlayerSalaryCapLakhs,
+  computePlayerUrgentSalaryCapLakhs
+} from './valuation.ts';
 import {
   determineDynamicMode,
   evaluateFranchiseForLot,
@@ -35,13 +41,14 @@ function buildAuctionPlayerMap(config: AuctionConfig): Map<string, AuctionPlayer
 
   for (const p of baseList) {
     const salaryCapLakhs = computePlayerSalaryCapLakhs(p, p.eligibility);
+    const urgentSalaryCapLakhs = computePlayerUrgentSalaryCapLakhs(p, p.eligibility);
     const fmv = computeFairMarketValueLakhs(
       p,
       p.eligibility,
       config.venueImpactEnabled ? venue : undefined,
       config.venueImpactEnabled ? config.simulatedConditions : undefined
     );
-    map.set(p.id, { ...p, salaryCapLakhs, fairMarketValueLakhs: fmv });
+    map.set(p.id, { ...p, salaryCapLakhs, urgentSalaryCapLakhs, fairMarketValueLakhs: fmv });
   }
   return map;
 }
@@ -106,10 +113,21 @@ const STARTERS_SETS = new Set([
   'SP2'
 ]);
 
+function createSeededRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function buildQueueForPreset(
   playerMap: Map<string, AuctionPlayer>,
   config: AuctionConfig,
-  _seed: number
+  seed: number
 ): string[] {
   const all = Array.from(playerMap.values());
   const minNeededTotal = Math.min(all.length, config.minSquadSize * 10 + 30);
@@ -139,15 +157,19 @@ function buildQueueForPreset(
     selected = all;
   }
 
-  // Strictly follow exact set order and player sequence from Mock_list_acfe5d4d.txt
+  // Strictly follow ordered sets, while randomizing player sequence under the hammer within each set
   const selectedIds = new Set(selected.map((p) => p.id));
+  const rng = createSeededRng(seed);
   const queue: string[] = [];
   for (const setName of SET_ORDER) {
-    for (const p of all) {
-      if (selectedIds.has(p.id) && p.eligibility.auctionSet === setName) {
-        queue.push(p.id);
-      }
+    const setPlayerIds = all
+      .filter((p) => selectedIds.has(p.id) && p.eligibility.auctionSet === setName)
+      .map((p) => p.id);
+    for (let i = setPlayerIds.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [setPlayerIds[i], setPlayerIds[j]] = [setPlayerIds[j], setPlayerIds[i]];
     }
+    queue.push(...setPlayerIds);
   }
 
   return queue;
@@ -220,6 +242,7 @@ export function createInitialAuctionState(
     hasActiveBid: false,
     countdownSeconds: maxCountdownSeconds,
     maxCountdownSeconds,
+    stateVersion: 1,
     franchises,
     soldPlayers: [],
     unsoldPlayerIds: [],
@@ -228,6 +251,15 @@ export function createInitialAuctionState(
   };
 
   return state;
+}
+
+function touchAuctionState(state: AuctionState): void {
+  const prev =
+    typeof state.stateVersion === 'number' && Number.isFinite(state.stateVersion)
+      ? state.stateVersion
+      : 0;
+  state.stateVersion = prev + 1;
+  state.updatedAt = new Date().toISOString();
 }
 
 function getRemainingPoolPlayers(state: AuctionState, playerMap: Map<string, AuctionPlayer>): AuctionPlayer[] {
@@ -289,9 +321,14 @@ function refreshDynamicModesAndEvaluations(
 export function startBiddingForCurrentLot(state: AuctionState): AuctionState {
   if (state.phase !== 'INTRO' || !state.currentPlayer) return state;
   const playerMap = buildAuctionPlayerMap(state.config);
+  const maxSeconds =
+    state.maxCountdownSeconds > 0
+      ? state.maxCountdownSeconds
+      : getCountdownSecondsForSpeed(state.config.speed);
+  state.maxCountdownSeconds = maxSeconds;
   state.phase = 'BIDDING';
-  state.countdownSeconds = state.maxCountdownSeconds;
-  state.updatedAt = new Date().toISOString();
+  state.countdownSeconds = maxSeconds;
+  touchAuctionState(state);
   refreshDynamicModesAndEvaluations(state, playerMap);
   return state;
 }
@@ -300,7 +337,12 @@ export function applyFranchiseBid(
   state: AuctionState,
   franchiseCode: FranchiseCode,
   isHumanAction: boolean,
-  customReason?: string
+  customReason?: string,
+  options?: {
+    expectedLotNumber?: number;
+    expectedPlayerId?: string;
+    bidAmountLakhs?: number;
+  }
 ): { state: AuctionState; accepted: boolean; error?: string } {
   if (state.phase === 'INTRO') {
     startBiddingForCurrentLot(state);
@@ -314,9 +356,27 @@ export function applyFranchiseBid(
     return { state, accepted: false, error: 'Bidding is not currently active for this lot.' };
   }
 
+  if (state.countdownSeconds <= 0) {
+    return { state, accepted: false, error: 'Auction timer has expired for this lot.' };
+  }
+
   const player = state.currentPlayer;
   if (!player) {
     return { state, accepted: false, error: 'No active player on the auction block.' };
+  }
+
+  if (
+    options?.expectedLotNumber !== undefined &&
+    options.expectedLotNumber !== state.lotNumber
+  ) {
+    return { state, accepted: false, error: 'Lot has already advanced; stale bid rejected.' };
+  }
+
+  if (
+    options?.expectedPlayerId !== undefined &&
+    options.expectedPlayerId !== player.id
+  ) {
+    return { state, accepted: false, error: 'Active player changed; stale bid rejected.' };
   }
 
   // Prevent duplicate sale
@@ -340,6 +400,14 @@ export function applyFranchiseBid(
     state.hasActiveBid
   );
 
+  if (options?.bidAmountLakhs !== undefined && options.bidAmountLakhs !== nextBid) {
+    return {
+      state,
+      accepted: false,
+      error: `Invalid or stale bid increment. Required next bid is ${formatLakhs(nextBid)}.`
+    };
+  }
+
   const check = canFranchiseBid(
     franchise,
     nextBid,
@@ -352,12 +420,21 @@ export function applyFranchiseBid(
     return { state, accepted: false, error: check.reason };
   }
 
-  // Accept bid transactionally
+  // Accept bid transactionally and apply anti-sniping +3s timer extension capped at speed maximum
+  const maxSeconds =
+    state.maxCountdownSeconds > 0
+      ? state.maxCountdownSeconds
+      : getCountdownSecondsForSpeed(state.config.speed);
+  state.maxCountdownSeconds = maxSeconds;
   state.currentBidLakhs = nextBid;
   state.highestBidder = franchiseCode;
   state.hasActiveBid = true;
   state.phase = 'BIDDING';
-  state.countdownSeconds = state.maxCountdownSeconds;
+  state.countdownSeconds = computeExtendedCountdownSeconds(
+    state.countdownSeconds,
+    maxSeconds,
+    BID_EXTENSION_SECONDS
+  );
   franchise.passedCurrentLot = false;
   franchise.withdrawnCurrentLot = false;
 
@@ -387,7 +464,7 @@ export function applyFranchiseBid(
 
   const playerMap = buildAuctionPlayerMap(state.config);
   refreshDynamicModesAndEvaluations(state, playerMap);
-  state.updatedAt = new Date().toISOString();
+  touchAuctionState(state);
 
   return { state, accepted: true };
 }
@@ -435,7 +512,7 @@ export function applyHumanPassOrWithdraw(
     };
   }
 
-  state.updatedAt = new Date().toISOString();
+  touchAuctionState(state);
   return state;
 }
 
@@ -470,7 +547,7 @@ export function finalizeCurrentLot(state: AuctionState): AuctionState {
           `${player.name} declared UNSOLD (purse/squad validation fallback).`
         )
       );
-      state.updatedAt = new Date().toISOString();
+      touchAuctionState(state);
       return state;
     }
 
@@ -537,7 +614,7 @@ export function finalizeCurrentLot(state: AuctionState): AuctionState {
     );
   }
 
-  state.updatedAt = new Date().toISOString();
+  touchAuctionState(state);
   return state;
 }
 
@@ -559,7 +636,7 @@ export function advanceToNextLot(state: AuctionState): AuctionState {
   if (allFull || nextIndex >= state.queuePlayerIds.length) {
     state.phase = 'COMPLETED';
     state.currentPlayer = null;
-    state.updatedAt = new Date().toISOString();
+    touchAuctionState(state);
     appendFeed(
       state,
       createLogEntry(
@@ -581,7 +658,7 @@ export function advanceToNextLot(state: AuctionState): AuctionState {
   if (!nextPlayer) {
     state.phase = 'COMPLETED';
     state.currentPlayer = null;
-    state.updatedAt = new Date().toISOString();
+    touchAuctionState(state);
     return state;
   }
 
@@ -614,7 +691,7 @@ export function advanceToNextLot(state: AuctionState): AuctionState {
     )
   );
 
-  state.updatedAt = new Date().toISOString();
+  touchAuctionState(state);
   return state;
 }
 
@@ -634,7 +711,12 @@ export function tickAuctionState(state: AuctionState): AuctionState {
   const player = state.currentPlayer;
   if (!player) {
     state.phase = 'COMPLETED';
+    touchAuctionState(state);
     return state;
+  }
+
+  if (state.countdownSeconds <= 0) {
+    return finalizeCurrentLot(state);
   }
 
   const playerMap = buildAuctionPlayerMap(state.config);
@@ -681,29 +763,21 @@ export function tickAuctionState(state: AuctionState): AuctionState {
     return state;
   }
 
-  // No AI wanted to bid on this tick -> advance countdown
-  const humanCanStillBid =
-    !state.franchises[state.config.userFranchise].isHuman
-      ? false
-      : !state.franchises[state.config.userFranchise].withdrawnCurrentLot &&
-        !state.franchises[state.config.userFranchise].passedCurrentLot &&
-        state.highestBidder !== state.config.userFranchise &&
-        canFranchiseBid(
-          state.franchises[state.config.userFranchise],
-          getNextBidAmountLakhs(
-            state.currentBidLakhs,
-            player.eligibility.basePriceLakhs,
-            state.hasActiveBid
-          ),
-          player,
-          state.config,
-          state.highestBidder
-        ).allowed;
+  // No AI wanted to bid on this tick -> advance countdown normally (1s per tick)
+  // Only accelerate when user explicitly passed/withdrew or in all-AI simulation.
+  const userFranchiseState = state.franchises[state.config.userFranchise];
+  const humanOptedOut =
+    !userFranchiseState?.isHuman ||
+    userFranchiseState.withdrawnCurrentLot ||
+    userFranchiseState.passedCurrentLot;
 
-  // If human already passed/withdrew (or is highest bidder or cannot afford) AND no AI wants to bid,
-  // accelerate countdown cleanly so user isn't stuck waiting!
-  const stepDecrement = humanCanStillBid ? 1 : Math.max(2, Math.ceil(state.countdownSeconds / 2));
-  state.countdownSeconds = Math.max(0, state.countdownSeconds - stepDecrement);
+  const stepDecrement = !humanOptedOut
+    ? 1
+    : Math.max(2, Math.ceil(state.countdownSeconds / 2));
+  state.countdownSeconds = Math.max(
+    0,
+    Math.round((state.countdownSeconds - stepDecrement) * 1000) / 1000
+  );
 
   if (state.countdownSeconds <= 0) {
     return finalizeCurrentLot(state);
@@ -716,7 +790,7 @@ export function tickAuctionState(state: AuctionState): AuctionState {
     state.phase = 'BIDDING';
   }
 
-  state.updatedAt = new Date().toISOString();
+  touchAuctionState(state);
   return state;
 }
 
@@ -729,7 +803,7 @@ export function togglePauseAuction(state: AuctionState): AuctionState {
     state.phaseBeforePause = state.phase;
     state.phase = 'PAUSED';
   }
-  state.updatedAt = new Date().toISOString();
+  touchAuctionState(state);
   return state;
 }
 
@@ -825,7 +899,7 @@ export function accelerateAuctionWithAI(
   state.franchises[userCode].isHuman = originalIsHuman;
   state.phase = 'COMPLETED';
   state.currentPlayer = null;
-  state.updatedAt = new Date().toISOString();
+  touchAuctionState(state);
   return state;
 }
 

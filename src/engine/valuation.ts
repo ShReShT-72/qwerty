@@ -24,21 +24,165 @@ export function deterministicUnitNoise(seed: number, key: string): number {
   return (hash % 10000) / 10000;
 }
 
+function normalizePlayerKey(name: string): string {
+  return name.toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+}
+
+const SET_3_HIGH_TIER_NAMES = new Set([
+  'ashutosh sharma',
+  'ayush mhatre',
+  'prabhsimran singh',
+  'priyansh arya',
+  'shashank singh'
+]);
+
+const SET_3_LOW_LIMIT_NAMES = new Set([
+  'jaydev unadkat',
+  'mukesh kumar',
+  'nitish rana',
+  'rahul tewatia'
+]);
+
+type SetValuationPolicy =
+  | { mode: 'CUSTOM_RANGE'; minLakhs: number; maxLakhs: number; urgentMaxLakhs: number }
+  | { mode: 'SET_RANGE'; minLakhs: number; maxLakhs: number; urgentMaxLakhs: number }
+  | {
+      mode: 'SET_LIMIT';
+      fmvMinLakhs: number;
+      fmvMaxLakhs: number;
+      maxLakhs: number;
+      urgentMaxLakhs: number;
+    }
+  | {
+      mode: 'SET_5_BASE';
+      fmvMinLakhs: number;
+      fmvMaxLakhs: number;
+      maxLakhs: number;
+      urgentMaxLakhs: number;
+    }
+  | {
+      mode: 'POST_SET_5';
+      maxLakhs: number;
+      urgentMaxLakhs: number;
+    };
+
+function getSetValuationPolicy(
+  player: PlayerProfile,
+  eligibility: SeasonEligibility
+): SetValuationPolicy | null {
+  if (
+    player.customFairPriceMinLakhs !== null &&
+    player.customFairPriceMinLakhs !== undefined &&
+    player.customFairPriceMaxLakhs !== null &&
+    player.customFairPriceMaxLakhs !== undefined
+  ) {
+    return {
+      mode: 'CUSTOM_RANGE',
+      minLakhs: player.customFairPriceMinLakhs,
+      maxLakhs: player.customFairPriceMaxLakhs,
+      urgentMaxLakhs: player.customFairPriceMaxLakhs
+    };
+  }
+
+  const norm = normalizePlayerKey(player.name);
+  const set = eligibility.auctionSet;
+
+  if (set === 'Set 1') {
+    if (player.isOverseas) {
+      return { mode: 'SET_RANGE', minLakhs: 450, maxLakhs: 700, urgentMaxLakhs: 750 };
+    }
+    return { mode: 'SET_RANGE', minLakhs: 500, maxLakhs: 800, urgentMaxLakhs: 850 };
+  }
+
+  if (set === 'Set 2') {
+    if (player.isOverseas) {
+      return { mode: 'SET_RANGE', minLakhs: 450, maxLakhs: 700, urgentMaxLakhs: 750 };
+    }
+    if (norm === 't natarajan' || norm === 'gurnoor brar' || norm === 'manav suthar') {
+      return { mode: 'SET_RANGE', minLakhs: 450, maxLakhs: 700, urgentMaxLakhs: 750 };
+    }
+    if (norm === 'vaibhav suryavanshi') {
+      return { mode: 'SET_RANGE', minLakhs: 1000, maxLakhs: 1500, urgentMaxLakhs: 1550 };
+    }
+    return { mode: 'SET_RANGE', minLakhs: 1000, maxLakhs: 1300, urgentMaxLakhs: 1350 };
+  }
+
+  if (set === 'Set 3') {
+    if (SET_3_HIGH_TIER_NAMES.has(norm)) {
+      return { mode: 'SET_RANGE', minLakhs: 1000, maxLakhs: 1300, urgentMaxLakhs: 1350 };
+    }
+    if (norm === 'rasikh salam') {
+      return null;
+    }
+    if (SET_3_LOW_LIMIT_NAMES.has(norm)) {
+      return {
+        mode: 'SET_LIMIT',
+        fmvMinLakhs: 75,
+        fmvMaxLakhs: 280,
+        maxLakhs: 300,
+        urgentMaxLakhs: 350
+      };
+    }
+    return {
+      mode: 'SET_LIMIT',
+      fmvMinLakhs: 75,
+      fmvMaxLakhs: 460,
+      maxLakhs: 500,
+      urgentMaxLakhs: 550
+    };
+  }
+
+  if (set === 'Set 4') {
+    if (player.isOverseas) {
+      return {
+        mode: 'SET_LIMIT',
+        fmvMinLakhs: 150,
+        fmvMaxLakhs: 630,
+        maxLakhs: 700,
+        urgentMaxLakhs: 750
+      };
+    }
+    return {
+      mode: 'SET_LIMIT',
+      fmvMinLakhs: 50,
+      fmvMaxLakhs: 460,
+      maxLakhs: 500,
+      urgentMaxLakhs: 550
+    };
+  }
+
+  if (set === 'Set 5') {
+    return {
+      mode: 'SET_5_BASE',
+      fmvMinLakhs: 30,
+      fmvMaxLakhs: 55,
+      maxLakhs: 500,
+      urgentMaxLakhs: 550
+    };
+  }
+
+  if (set !== 'Marquee Set 1') {
+    return {
+      mode: 'POST_SET_5',
+      maxLakhs: 500,
+      urgentMaxLakhs: 550
+    };
+  }
+
+  return null;
+}
+
 /**
  * Computes a player's dynamic auction salary cap (max AI valuation ceiling)
- * factoring in Tier-1 status, ICC T20I rankings, and last-year form.
- * - Tier-1 / Top-3 ICC T20 stars with high last-year form: ₹21.50 Cr – ₹25.00 Cr
- * - Standard pool: ₹3.00 Cr – ₹15.00 Cr (strict ₹15 Cr ceiling)
+ * factoring in set policies, Tier-1 status, ICC T20I rankings, and last-year form.
  */
 export function computePlayerSalaryCapLakhs(
   player: PlayerProfile,
   eligibility: SeasonEligibility
 ): number {
-  if (
-    player.customFairPriceMaxLakhs !== null &&
-    player.customFairPriceMaxLakhs !== undefined
-  ) {
-    return Math.max(eligibility.basePriceLakhs, player.customFairPriceMaxLakhs);
+  const policy = getSetValuationPolicy(player, eligibility);
+  if (policy) {
+    return Math.max(eligibility.basePriceLakhs, policy.maxLakhs);
   }
 
   const rank = player.iccT20Rank;
@@ -89,6 +233,20 @@ export function computePlayerSalaryCapLakhs(
   const minFloor = Math.max(eligibility.basePriceLakhs * 2, 300);
   const snapped = Math.round(stdCap / 25) * 25;
   return clamp(snapped, minFloor, 1500);
+}
+
+/**
+ * Computes the stretched ceiling permitted only when a franchise urgently needs the player.
+ */
+export function computePlayerUrgentSalaryCapLakhs(
+  player: PlayerProfile,
+  eligibility: SeasonEligibility
+): number {
+  const policy = getSetValuationPolicy(player, eligibility);
+  if (policy) {
+    return Math.max(eligibility.basePriceLakhs, policy.urgentMaxLakhs);
+  }
+  return computePlayerSalaryCapLakhs(player, eligibility);
 }
 
 export function computeFairMarketValueLakhs(
@@ -240,19 +398,44 @@ export function computeFairMarketValueLakhs(
 
   const composite = clamp(roleSkill + statBonus * 0.75 + attr.experience * 0.05, 42, 104);
   const salaryCap = computePlayerSalaryCapLakhs(player, eligibility);
+  const policy = getSetValuationPolicy(player, eligibility);
 
-  if (
-    player.customFairPriceMinLakhs !== null &&
-    player.customFairPriceMinLakhs !== undefined &&
-    player.customFairPriceMaxLakhs !== null &&
-    player.customFairPriceMaxLakhs !== undefined
-  ) {
-    const minL = Math.max(eligibility.basePriceLakhs, player.customFairPriceMinLakhs);
-    const maxL = Math.max(minL, player.customFairPriceMaxLakhs);
+  if (policy?.mode === 'CUSTOM_RANGE') {
+    const minL = Math.max(eligibility.basePriceLakhs, policy.minLakhs);
+    const maxL = Math.max(minL, policy.maxLakhs);
     const mid = (minL + maxL) / 2;
     const halfSpan = (maxL - minL) / 2;
     const adjusted = mid + (venueMultiplier - 1.0) * halfSpan * 4;
     const snapped = Math.round(adjusted / 5) * 5;
+    return clamp(snapped, minL, maxL);
+  }
+
+  if (policy?.mode === 'SET_RANGE') {
+    const minL = Math.max(eligibility.basePriceLakhs, policy.minLakhs);
+    const maxL = Math.max(minL, policy.maxLakhs);
+    const perfScore =
+      clamp((composite - 64) / 30, 0, 1) * 0.65 +
+      clamp((blendedForm - 70) / 26, 0, 1) * 0.2 +
+      clamp((scarcityFactor - 1.0) / 0.25, 0, 1) * 0.15;
+    const ratio = clamp(perfScore + (venueMultiplier - 1.0) * 1.4, 0.12, 0.96);
+    const snapped = Math.round((minL + ratio * (maxL - minL)) / 5) * 5;
+    return clamp(snapped, minL, maxL);
+  }
+
+  if (policy?.mode === 'SET_5_BASE') {
+    const minL = Math.max(eligibility.basePriceLakhs, policy.fmvMinLakhs);
+    const maxL = Math.max(minL, policy.fmvMaxLakhs);
+    const ratio = clamp((composite - 58) / 28, 0, 1);
+    const snapped = Math.round((minL + ratio * (maxL - minL)) / 5) * 5;
+    return clamp(snapped, minL, maxL);
+  }
+
+  if (policy?.mode === 'POST_SET_5') {
+    const minL = eligibility.basePriceLakhs;
+    const spread = minL >= 150 ? 60 : minL >= 75 ? 40 : 25;
+    const maxL = Math.min(policy.maxLakhs, Math.max(minL, minL + spread));
+    const ratio = clamp((composite - 58) / 30, 0, 1);
+    const snapped = Math.round((minL + ratio * (maxL - minL)) / 5) * 5;
     return clamp(snapped, minL, maxL);
   }
 
@@ -309,6 +492,11 @@ export function computeFairMarketValueLakhs(
     venueMultiplier;
 
   const snappedStandard = Math.round(Math.max(eligibility.basePriceLakhs, finalStandard) / 5) * 5;
+  if (policy?.mode === 'SET_LIMIT') {
+    const minL = Math.max(eligibility.basePriceLakhs, policy.fmvMinLakhs);
+    const maxL = Math.max(minL, policy.fmvMaxLakhs);
+    return clamp(snappedStandard, minL, maxL);
+  }
   const standardFmvCap = Math.floor(Math.min(1225, salaryCap * 0.88) / 5) * 5;
   return clamp(snappedStandard, eligibility.basePriceLakhs, Math.max(eligibility.basePriceLakhs, standardFmvCap));
 }
@@ -537,6 +725,16 @@ export function computeFranchiseWillingness(
   const unit = deterministicUnitNoise(seed, `${franchise.code}:${player.id}`);
   const variance = 0.91 + unit * 0.18;
 
+  // Determine whether this franchise genuinely *really* needs this player right now
+  const reallyNeedsPlayer =
+    urgencyScore >= 4 ||
+    (urgencyScore >= 3 && multiplier >= 1.28) ||
+    (urgencyScore >= 2 && remainingSameRole <= 6) ||
+    (analysis.wicketkeepers === 0 &&
+      player.role === 'Wicketkeeper Batter' &&
+      (slotsLeftToMin <= 8 || remainingSameRole <= 5)) ||
+    slotsLeftToMin >= remainingPoolPlayers.length - 5;
+
   let rawWillingness =
     player.fairMarketValueLakhs * multiplier * variance * (0.94 + strategy.aggression * 0.06);
 
@@ -544,15 +742,55 @@ export function computeFranchiseWillingness(
   const reserveAfterThis = Math.max(0, config.minSquadSize - (analysis.totalPlayers + 1)) * 30;
   const maxSafePurse = Math.max(0, franchise.purseRemainingLakhs - reserveAfterThis);
 
-  // Dynamic salary cap computed from Tier status, ICC T20 ranking, and last-year form
-  const tierCeilingLakhs = player.salaryCapLakhs;
+  const normalCeilingLakhs = player.salaryCapLakhs;
+  const urgentCeilingLakhs = player.urgentSalaryCapLakhs ?? player.salaryCapLakhs;
+  const tierCeilingLakhs = reallyNeedsPlayer ? urgentCeilingLakhs : normalCeilingLakhs;
 
+  const isSet5OrLater =
+    player.eligibility.auctionSet === 'Set 5' ||
+    !['Marquee Set 1', 'Set 1', 'Set 2', 'Set 3', 'Set 4'].includes(
+      player.eligibility.auctionSet
+    );
+
+  // Set 5 and all later sets normally clear around base price, stretching up to ₹5.0–5.5 Cr only when a team really needs that player
+  if (isSet5OrLater) {
+    const emergencyRoleHole =
+      (player.role === 'Wicketkeeper Batter' && analysis.wicketkeepers === 0) ||
+      slotsLeftToMin >= remainingPoolPlayers.length - 5 ||
+      (urgencyScore >= 2 &&
+        multiplier >= 1.15 &&
+        deterministicUnitNoise(seed, `s5need:${franchise.code}:${player.id}`) < 0.14);
+
+    if (emergencyRoleHole) {
+      const stretchCap = reallyNeedsPlayer ? urgentCeilingLakhs : normalCeilingLakhs;
+      const baseStretch = Math.max(
+        240 + urgencyScore * 85,
+        player.eligibility.basePriceLakhs + 150
+      );
+      const stretchTarget = Math.min(stretchCap, baseStretch) * variance;
+      rawWillingness = Math.max(rawWillingness, stretchTarget);
+    } else {
+      // Keep non-urgent Set 5+ valuations anchored around base price
+      const pad = player.eligibility.basePriceLakhs >= 100 ? 20 : 10;
+      const baseAnchored = Math.min(
+        normalCeilingLakhs,
+        player.eligibility.basePriceLakhs + (urgencyScore >= 2 ? pad : 0) + (unit > 0.78 ? 5 : 0)
+      );
+      rawWillingness = Math.min(rawWillingness, baseAnchored);
+    }
+  } else if (player.eligibility.auctionSet === 'Marquee Set 1' && reallyNeedsPlayer) {
+    rawWillingness += 50;
+    fitReasons.push('High priority marquee requirement (+0.5 Cr push)');
+  } else if (reallyNeedsPlayer && urgentCeilingLakhs > normalCeilingLakhs) {
+    rawWillingness *= 1.08;
+    fitReasons.push('Urgent squad role priority');
+  }
+
+  const shareRatio =
+    player.salaryCapLakhs >= 1000 ? 0.55 : player.isPremiumMarqueeTier ? 0.42 : 0.34;
   const singlePlayerShareCap =
-    slotsLeftToMin > 6
-      ? Math.max(
-          player.eligibility.basePriceLakhs,
-          maxSafePurse * (player.isPremiumMarqueeTier ? 0.35 : 0.24)
-        )
+    slotsLeftToMin > 5
+      ? Math.max(player.eligibility.basePriceLakhs, maxSafePurse * shareRatio)
       : maxSafePurse;
 
   rawWillingness = Math.min(rawWillingness, maxSafePurse, singlePlayerShareCap, tierCeilingLakhs);

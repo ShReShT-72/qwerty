@@ -5,12 +5,11 @@ import {
   Play,
   Save,
   SkipForward,
-  Trash2,
   Users,
   Volume2,
   VolumeX
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AuctionState, FranchiseCode } from '../../shared/types.ts';
 import { FRANCHISES, FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { VENUE_BY_ID } from '../../data/venues.ts';
@@ -25,18 +24,26 @@ import { soundFX } from '../soundEffects.ts';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
 import { PlayerDetailModal } from './PlayerDetailModal.tsx';
 import { SquadDrawerModal } from './SquadDrawerModal.tsx';
+import { AuctionPlayerPoolView } from './AuctionPlayerPoolView.tsx';
 
 interface AuctionRoomViewProps {
   auctionState: AuctionState;
   onStateChange: (next: AuctionState) => void;
   onViewResults: () => void;
+  onContinueToSquadReview?: () => void;
   onDeleteAuction: () => void;
+}
+
+function formatCountdownSeconds(seconds: number): string {
+  const clamped = Math.max(0, Math.round(seconds * 10) / 10);
+  return Number.isInteger(clamped) ? String(clamped) : clamped.toFixed(1);
 }
 
 export function AuctionRoomView({
   auctionState,
   onStateChange,
   onViewResults,
+  onContinueToSquadReview,
   onDeleteAuction
 }: AuctionRoomViewProps) {
   const [busy, setBusy] = useState(false);
@@ -44,11 +51,33 @@ export function AuctionRoomView({
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [soundOn, setSoundOn] = useState(() => soundFX.isEnabled());
   const [showPlayerModal, setShowPlayerModal] = useState(false);
+  const [showPlayerPoolModal, setShowPlayerPoolModal] = useState(false);
   const [squadModalTeam, setSquadModalTeam] = useState<FranchiseCode | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const stateRef = useRef(auctionState);
   stateRef.current = auctionState;
+
+  const applyAuthoritativeState = useCallback(
+    (next: AuctionState) => {
+      const current = stateRef.current;
+      if (next.id === current.id) {
+        const nextVer = next.stateVersion ?? 0;
+        const currVer = current.stateVersion ?? 0;
+        if (nextVer > 0 && currVer > 0) {
+          if (nextVer < currVer) {
+            return;
+          }
+        } else if (
+          new Date(next.updatedAt).getTime() < new Date(current.updatedAt).getTime()
+        ) {
+          return;
+        }
+      }
+      stateRef.current = next;
+      onStateChange(next);
+    },
+    [onStateChange]
+  );
 
   const prevBidRef = useRef({
     lot: auctionState.lotNumber,
@@ -104,7 +133,7 @@ export function AuctionRoomView({
         }
         const res = await api.tickAuction(current.id);
         if (!cancelled) {
-          onStateChange(res.state);
+          applyAuthoritativeState(res.state);
         }
       } catch {
         // Ignore transient network errors during background tick
@@ -117,7 +146,14 @@ export function AuctionRoomView({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [auctionState.id, auctionState.config.speed, onStateChange]);
+  }, [
+    auctionState.id,
+    auctionState.config.speed,
+    auctionState.lotNumber,
+    auctionState.currentBidLakhs,
+    auctionState.hasActiveBid,
+    applyAuthoritativeState
+  ]);
 
   // Auto-advance after SOLD / UNSOLD announcement
   useEffect(() => {
@@ -126,13 +162,13 @@ export function AuctionRoomView({
     const timeout = window.setTimeout(async () => {
       try {
         const res = await api.nextLot(auctionState.id);
-        onStateChange(res.state);
+        applyAuthoritativeState(res.state);
       } catch {
         // User can also click Next manually
       }
     }, delay);
     return () => window.clearTimeout(timeout);
-  }, [auctionState.phase, auctionState.lotNumber, auctionState.id, auctionState.config.speed, onStateChange]);
+  }, [auctionState.phase, auctionState.lotNumber, auctionState.id, auctionState.config.speed, applyAuthoritativeState]);
 
   const userFranchise = auctionState.franchises[auctionState.config.userFranchise];
   const userInfo = FRANCHISE_BY_CODE[auctionState.config.userFranchise];
@@ -171,12 +207,16 @@ export function AuctionRoomView({
     auctionState.phase === 'GOING_TWICE';
 
   const handlePlaceBid = async () => {
-    if (busy) return;
+    if (busy || !player) return;
     setErrorMsg(null);
     setBusy(true);
     try {
-      const res = await api.placeBid(auctionState.id);
-      onStateChange(res.state);
+      const res = await api.placeBid(auctionState.id, {
+        expectedLotNumber: auctionState.lotNumber,
+        expectedPlayerId: player.id,
+        bidAmountLakhs: nextBidLakhs
+      });
+      applyAuthoritativeState(res.state);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Bid rejected.');
     } finally {
@@ -190,7 +230,7 @@ export function AuctionRoomView({
     setBusy(true);
     try {
       const res = await api.passOrWithdraw(auctionState.id, mode);
-      onStateChange(res.state);
+      applyAuthoritativeState(res.state);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Action failed.');
     } finally {
@@ -203,7 +243,7 @@ export function AuctionRoomView({
     setBusy(true);
     try {
       const res = await api.resolveLot(auctionState.id);
-      onStateChange(res.state);
+      applyAuthoritativeState(res.state);
     } finally {
       setBusy(false);
     }
@@ -214,7 +254,7 @@ export function AuctionRoomView({
     setBusy(true);
     try {
       const res = await api.nextLot(auctionState.id);
-      onStateChange(res.state);
+      applyAuthoritativeState(res.state);
     } finally {
       setBusy(false);
     }
@@ -222,12 +262,13 @@ export function AuctionRoomView({
 
   const handleTogglePause = async () => {
     const res = await api.togglePause(auctionState.id);
-    onStateChange(res.state);
+    applyAuthoritativeState(res.state);
   };
 
   const handleSave = async () => {
     try {
-      await api.saveAuction(auctionState.id);
+      const res = await api.saveAuction(auctionState.id);
+      applyAuthoritativeState(res.state);
       setSaveToast('Saved');
       setTimeout(() => setSaveToast(null), 2200);
     } catch (err) {
@@ -240,8 +281,12 @@ export function AuctionRoomView({
     setBusy(true);
     try {
       const res = await api.accelerateAuction(auctionState.id);
-      onStateChange(res.state);
-      onViewResults();
+      applyAuthoritativeState(res.state);
+      if (onContinueToSquadReview) {
+        onContinueToSquadReview();
+      } else {
+        onViewResults();
+      }
     } finally {
       setBusy(false);
     }
@@ -260,28 +305,45 @@ export function AuctionRoomView({
 
   const countdownPct =
     auctionState.maxCountdownSeconds > 0
-      ? Math.round((auctionState.countdownSeconds / auctionState.maxCountdownSeconds) * 100)
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round((auctionState.countdownSeconds / auctionState.maxCountdownSeconds) * 100)
+          )
+        )
       : 0;
 
   if (auctionState.phase === 'COMPLETED') {
     return (
       <div className="mx-auto max-w-3xl px-4 py-20 text-center">
-        <p className="text-xs font-semibold tracking-widest text-amber-400">
-          Auction Complete
+        <p className="text-xs font-semibold tracking-widest text-emerald-400">
+          Mega Auction Complete
         </p>
         <h1 className="mt-2 font-display text-5xl font-extrabold text-white">
-          All Franchises Finalized
+          All Ten Franchise Squads Complete
         </h1>
         <p className="mt-3 text-sm text-slate-300">
-          All auction sets have concluded. Inspect final squads, top acquisitions, best-value buys, and AI franchise comparisons.
+          All auction sets have concluded. Review all ten squads, verify rule readiness, and carry your exact teams directly into the IPL Tournament.
         </p>
-        <button
-          type="button"
-          onClick={onViewResults}
-          className="mt-8 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-7 py-3.5 text-sm font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 cursor-pointer"
-        >
-          Open Auction Results Dashboard
-        </button>
+        <div className="mt-8 flex flex-wrap justify-center gap-3">
+          {onContinueToSquadReview && (
+            <button
+              type="button"
+              onClick={onContinueToSquadReview}
+              className="rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-7 py-3.5 text-sm font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 cursor-pointer"
+            >
+              Review Squads & Start Tournament
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onViewResults}
+            className="rounded-lg border border-white/20 bg-[#0B111E] px-6 py-3.5 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
+          >
+            Open Auction Results Dashboard
+          </button>
+        </div>
       </div>
     );
   }
@@ -334,7 +396,7 @@ export function AuctionRoomView({
                   ? 'SOLD'
                   : auctionState.phase === 'UNSOLD'
                     ? 'UNSOLD'
-                    : `${auctionState.countdownSeconds}s`}
+                    : `${formatCountdownSeconds(auctionState.countdownSeconds)}s`}
             </span>
           </div>
 
@@ -386,34 +448,15 @@ export function AuctionRoomView({
             <span>Sim Rest</span>
           </button>
 
-          {confirmDelete ? (
-            <div className="inline-flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onDeleteAuction}
-                className="rounded-lg border border-red-500/40 bg-red-500/20 px-3 py-2 text-xs font-bold text-red-200 hover:bg-red-500/30 whitespace-nowrap cursor-pointer"
-              >
-                Confirm Delete
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(false)}
-                className="rounded-lg border border-white/15 bg-[#101829] px-2.5 py-2 text-xs text-slate-300 hover:text-white cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              title="Delete this saved auction"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Delete</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowPlayerPoolModal(true)}
+            title="Browse complete auction player pool and live statuses"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/25 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Users className="h-3.5 w-3.5" />
+            <span>View Player Pool</span>
+          </button>
         </div>
       </section>
 
@@ -959,6 +1002,14 @@ export function AuctionRoomView({
           initialFranchise={squadModalTeam}
           onClose={() => setSquadModalTeam(null)}
         />
+      )}
+      {showPlayerPoolModal && (
+        <div className="fixed inset-0 z-50 bg-[#050811]/95 overflow-y-auto">
+          <AuctionPlayerPoolView
+            auctionState={auctionState}
+            onBack={() => setShowPlayerPoolModal(false)}
+          />
+        </div>
       )}
     </div>
   );

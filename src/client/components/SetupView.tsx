@@ -2,7 +2,6 @@ import { ArrowRight, Sliders, Trophy } from 'lucide-react';
 import { useState } from 'react';
 import type {
   AuctionConfig,
-  AuctionMode,
   AuctionSpeed,
   FranchiseCode,
   PoolPreset
@@ -21,16 +20,6 @@ export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
     getDefaultAuctionConfig('MEGA_AUCTION', 'CSK')
   );
 
-  const handleModeChange = (mode: AuctionMode) => {
-    const defaults = getDefaultAuctionConfig(mode, config.userFranchise);
-    setConfig({
-      ...defaults,
-      activeVenueId: config.activeVenueId,
-      venueImpactEnabled: config.venueImpactEnabled,
-      simulatedConditions: config.simulatedConditions
-    });
-  };
-
   const handleFranchiseSelect = (code: FranchiseCode) => {
     const team = FRANCHISES.find((f) => f.code === code);
     setConfig((prev) => ({
@@ -48,22 +37,20 @@ export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
       <header className="flex flex-col gap-4 border-b border-white/[0.08] pb-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-widest text-amber-400">
-            Pre-Auction War Room
+            Pre-Auction War Room · Mega Auction
           </p>
           <h1 className="mt-1.5 font-display text-4xl font-extrabold text-white sm:text-5xl">
-            Configure Your Auction
+            Configure Your Mega Auction
           </h1>
           <p className="mt-1.5 text-sm text-slate-400">
-            Select your auction format, take command of one franchise, and tune league rules before entering the hall.
+            Take command of one IPL franchise against nine independent AI agents, tune league rules, and enter the auction hall.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-5 border-t border-white/[0.08] pt-4 text-xs lg:border-t-0 lg:pt-0">
           <div>
             <span className="text-slate-400">Format</span>
-            <p className="mt-0.5 font-semibold text-white">
-              {config.mode === 'MEGA_AUCTION' ? 'Mega Auction' : '2026 Mock Auction'}
-            </p>
+            <p className="mt-0.5 font-semibold text-white">Mega Auction</p>
           </div>
           <div className="h-7 w-px bg-white/10" />
           <div>
@@ -82,69 +69,26 @@ export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
         </div>
       </header>
 
-      {/* Step 1: Auction Format */}
-      <section className="space-y-3">
-        <div className="flex items-baseline justify-between gap-4">
-          <h2 className="font-display text-2xl font-bold text-white">
-            1. Choose Auction Format
-          </h2>
-          <span className="text-xs text-slate-400">Sets default purse & squad limits</span>
+      {/* Mega Auction Format Banner */}
+      <section className="rounded-xl border border-amber-400/40 bg-[#101829] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <span className="font-display text-2xl font-extrabold text-white">
+            IPL Mega Auction Format
+          </span>
+          <p className="mt-1 text-xs leading-relaxed text-slate-300">
+            Full marquee rebuild across all 48 ordered sets with high-stakes bidding battles for elite Indian and overseas stars. Finalised squads carry straight into the IPL Tournament.
+          </p>
         </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {[
-            {
-              mode: 'MEGA_AUCTION' as AuctionMode,
-              title: 'Mega Auction',
-              kpis: '₹120.00 Cr Purse · 18–25 Squad · Max 8 Overseas',
-              desc: 'Full marquee rebuild across all 48 ordered sets with high-stakes bidding battles for elite Indian and overseas stars.'
-            },
-            {
-              mode: 'MOCK_2026' as AuctionMode,
-              title: '2026 Mock Auction',
-              kpis: '₹100.00 Cr Purse · 16–22 Squad · Max 8 Overseas',
-              desc: 'Targeted tactical auction tuned around tighter purses, sharper role gaps, and dynamic ICC T20I salary caps.'
-            }
-          ].map((item) => {
-            const active = config.mode === item.mode;
-            return (
-              <button
-                key={item.mode}
-                type="button"
-                onClick={() => handleModeChange(item.mode)}
-                className={`rounded-xl border p-5 text-left transition-all cursor-pointer ${
-                  active
-                    ? 'border-amber-400 bg-[#101829]'
-                    : 'border-white/[0.08] bg-[#0B111E] hover:border-white/25'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-display text-2xl font-extrabold text-white">
-                    {item.title}
-                  </span>
-                  <span
-                    className={`text-xs font-semibold ${
-                      active ? 'text-amber-400' : 'text-slate-500'
-                    }`}
-                  >
-                    {active ? 'Selected Format' : 'Select Format'}
-                  </span>
-                </div>
-                <p className="mt-1.5 font-mono text-xs font-semibold text-amber-300/90 tabular-nums">
-                  {item.kpis}
-                </p>
-                <p className="mt-2 text-xs leading-relaxed text-slate-400">{item.desc}</p>
-              </button>
-            );
-          })}
-        </div>
+        <p className="font-mono text-xs font-semibold text-amber-300 tabular-nums shrink-0">
+          ₹120.00 Cr Purse · 18–25 Squad · Max 8 Overseas
+        </p>
       </section>
 
-      {/* Step 2: 10-Franchise Command Grid */}
+      {/* Step 1: 10-Franchise Command Grid */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-display text-2xl font-bold text-white">
-            2. Select Your Franchise
+            1. Select Your Franchise
           </h2>
           <span className="text-xs text-slate-400">
             Remaining 9 teams operate as independent AI rivals
@@ -201,12 +145,12 @@ export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
         </div>
       </section>
 
-      {/* Step 3: Rules, Pool, Venue & Launch */}
+      {/* Step 2: Rules, Pool, Venue & Launch */}
       <section className="space-y-3">
         <div className="flex items-center gap-2">
           <Sliders className="h-4 w-4 text-amber-400" />
           <h2 className="font-display text-2xl font-bold text-white">
-            3. League Rules, Player Pool & Venue
+            2. League Rules, Player Pool & Venue
           </h2>
         </div>
 
@@ -339,7 +283,7 @@ export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
                   }
                   className="mt-2 w-full rounded-lg border border-white/15 bg-[#050811] px-3 py-2.5 text-xs text-white focus:border-amber-400 focus:outline-none"
                 >
-                  <option value="FULL">Full Auction Pool (519 players · 48 sets)</option>
+                  <option value="FULL">Full Auction Pool (518 players · 48 sets)</option>
                   <option value="STARTERS">Starters & Core Sets (~248 players)</option>
                   <option value="COMPACT">Fast Core Sets (~203 players)</option>
                 </select>

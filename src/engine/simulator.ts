@@ -10,10 +10,7 @@ export function runAllAISimulation(req: SimulationRequest): AuctionResultsReport
   const baseConfig = getDefaultAuctionConfig(req.mode, 'CSK');
   const config = {
     ...baseConfig,
-    auctionName:
-      req.mode === 'MOCK_2026'
-        ? `2026 Mock AI Simulation (Seed #${req.seed})`
-        : `Mega Auction AI Simulation (Seed #${req.seed})`,
+    auctionName: `Mega Auction AI Simulation (Seed #${req.seed})`,
     startingPurseLakhs: req.startingPurseLakhs ?? baseConfig.startingPurseLakhs,
     maxSquadSize: req.maxSquadSize ?? baseConfig.maxSquadSize,
     minSquadSize: req.minSquadSize ?? baseConfig.minSquadSize,

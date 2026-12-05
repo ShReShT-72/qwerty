@@ -1,12 +1,11 @@
 import { Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { AuctionMode, AuctionPlayer, DataOrigin, PlayingRole } from '../../shared/types.ts';
+import type { AuctionPlayer, DataOrigin, PlayingRole } from '../../shared/types.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 import { api } from '../api.ts';
 import { PlayerDetailModal } from './PlayerDetailModal.tsx';
 
 export function PlayerDatabaseView() {
-  const [mode, setMode] = useState<AuctionMode>('MEGA_AUCTION');
   const [players, setPlayers] = useState<AuctionPlayer[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -19,7 +18,7 @@ export function PlayerDatabaseView() {
     let active = true;
     setLoading(true);
     api
-      .getCatalog(mode)
+      .getCatalog('MEGA_AUCTION')
       .then((res) => {
         if (active) setPlayers(res.players);
       })
@@ -29,7 +28,7 @@ export function PlayerDatabaseView() {
     return () => {
       active = false;
     };
-  }, [mode]);
+  }, []);
 
   const listSrNoById = useMemo(() => {
     const map = new Map<string, number>();
@@ -74,31 +73,14 @@ export function PlayerDatabaseView() {
       <header className="flex flex-col gap-4 border-b border-white/[0.08] pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-widest text-amber-400">
-            Structured Player Registry
+            Structured Player Registry · Mega Auction
           </p>
           <h1 className="mt-1.5 font-display text-4xl font-extrabold text-white sm:text-5xl">
             Player Pool & Season Eligibility
           </h1>
           <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-slate-400">
-            Official ordered player registry showing career history, base auction price, and estimated fair market value. Click any row for complete scouting & career statistics.
+            Official ordered Mega Auction player registry showing career history, base auction price, and estimated fair market value. Click any row for complete scouting & career statistics.
           </p>
-        </div>
-
-        <div className="flex rounded-lg border border-white/[0.08] bg-[#0B111E] p-1 shrink-0 w-fit">
-          {(['MEGA_AUCTION', 'MOCK_2026'] as AuctionMode[]).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setMode(m)}
-              className={`rounded-md px-3.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                mode === m
-                  ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 font-bold'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              {m === 'MEGA_AUCTION' ? 'Mega Pool' : '2026 Mock Pool'}
-            </button>
-          ))}
         </div>
       </header>
 

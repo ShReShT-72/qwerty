@@ -1,31 +1,51 @@
-import { ArrowRight, BookOpen, Play, RotateCcw, Trash2, Trophy, X } from 'lucide-react';
+import { ArrowRight, BookOpen, Play, RotateCcw, Shield, Trash2, Trophy, Users, X } from 'lucide-react';
 import { useState } from 'react';
-import type { SavedAuctionMeta } from '../../shared/types.ts';
-import { FRANCHISE_BY_CODE } from '../../data/franchises.ts';
+import type { SavedAuctionMeta, SavedSeasonMeta } from '../../shared/types.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 
 interface HomeViewProps {
   savedAuctions: SavedAuctionMeta[];
+  savedSeasons: SavedSeasonMeta[];
   loadingSaves: boolean;
   onStartNew: () => void;
-  onResumeAuction: (id: string) => void;
-  onDeleteSaved: (id: string) => void;
+  onContinueLatest: () => void;
+  onOpenMyFranchise: () => void;
+  onOpenTournament: () => void;
+  onOpenSavedGames: () => void;
+  onOpenPlayerPool: () => void;
+  onOpenVenues: () => void;
   onOpenSimulator: () => void;
+  onDeleteAuction: (id: string) => void;
+  onDeleteSeason: (id: string) => void;
+  onResumeAuction: (id: string) => void;
+  onOpenSeason: (id: string) => void;
+  onCreateSeasonFromAuction: (auctionId: string) => void;
 }
 
 export function HomeView({
   savedAuctions,
+  savedSeasons,
   loadingSaves,
   onStartNew,
+  onContinueLatest,
+  onOpenMyFranchise,
+  onOpenTournament,
+  onOpenSavedGames,
+  onOpenPlayerPool,
+  onOpenVenues,
+  onOpenSimulator,
+  onDeleteAuction,
+  onDeleteSeason,
   onResumeAuction,
-  onDeleteSaved,
-  onOpenSimulator
+  onOpenSeason,
+  onCreateSeasonFromAuction
 }: HomeViewProps) {
   const [showRules, setShowRules] = useState(false);
-  const [showSavesDrawer, setShowSavesDrawer] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
 
-  const latestSave = savedAuctions[0] ?? null;
+  const latestSeason = savedSeasons[0] ?? null;
+  const latestAuction = savedAuctions[0] ?? null;
+  const hasAnySave = Boolean(latestSeason || latestAuction);
 
   return (
     <div className="relative overflow-hidden">
@@ -63,103 +83,224 @@ export function HomeView({
         <section className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-stretch">
           <div className="flex flex-col justify-center lg:col-span-7">
             <p className="text-xs font-semibold tracking-widest text-amber-400">
-              10 Franchises · 9 Independent AI Agents · Full Auction Engine
+              10 Franchises · 9 Independent AI Agents · Mega Auction to IPL Championship
             </p>
 
-            <h1 className="mt-3 font-display text-5xl font-extrabold tracking-tight text-white sm:text-6xl lg:text-[74px] lg:leading-[0.98] [text-wrap:balance]">
-              THE ULTIMATE IPL AUCTION
+            <h1 className="mt-3 font-display text-5xl font-extrabold tracking-tight text-white sm:text-6xl lg:text-[68px] lg:leading-[0.98] [text-wrap:balance]">
+              BUILD YOUR FRANCHISE. MANAGE YOUR TEAM. WIN THE IPL.
             </h1>
 
             <p className="mt-5 max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">
-              Build Your Dream Squad. Outsmart Nine AI Franchises. Win the Auction.
+              Command one IPL franchise in the Grand Mega Auction against nine autonomous AI rivals, finalise your ten squads, and step straight into IPL Tournament setup.
             </p>
 
             {/* Primary Action Cluster */}
-            <div className="mt-8 flex flex-wrap items-center gap-3.5">
+            <div className="mt-8 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={onStartNew}
-                className="inline-flex items-center gap-2.5 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-7 py-4 text-sm font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2.5 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-6 py-3.5 text-sm font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Play className="h-4 w-4 fill-current" />
-                Start New Auction
+                Start New Game
               </button>
 
               <button
                 type="button"
-                onClick={() => setShowSavesDrawer(true)}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-[#0B111E] px-6 py-4 text-sm font-semibold text-white hover:bg-[#131C30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={hasAnySave ? onContinueLatest : onOpenSavedGames}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-[#0B111E] px-5 py-3.5 text-sm font-semibold text-white hover:bg-[#131C30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RotateCcw className="h-4 w-4 text-amber-400" />
-                Resume Auction
-                {savedAuctions.length > 0 && (
-                  <span className="font-mono text-xs text-amber-400">({savedAuctions.length})</span>
+                Continue Existing Game
+                {!loadingSaves && savedAuctions.length + savedSeasons.length > 0 && (
+                  <span className="font-mono text-xs text-amber-400">
+                    ({savedAuctions.length + savedSeasons.length})
+                  </span>
                 )}
               </button>
 
               <button
                 type="button"
+                onClick={onOpenMyFranchise}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#0B111E] px-4 py-3.5 text-sm font-semibold text-slate-200 hover:bg-[#131C30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Shield className="h-4 w-4 text-amber-400" />
+                View My Franchise
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenTournament}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#0B111E] px-4 py-3.5 text-sm font-semibold text-slate-200 hover:bg-[#131C30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Trophy className="h-4 w-4 text-emerald-400" />
+                Tournament Dashboard
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenPlayerPool}
+                className="inline-flex items-center gap-2 rounded-lg border border-amber-400/40 bg-amber-500/15 px-4 py-3.5 text-sm font-bold text-amber-300 hover:bg-amber-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Users className="h-4 w-4 text-amber-400" />
+                Auction Player Pool
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setShowRules(true)}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-transparent px-5 py-4 text-sm font-medium text-slate-300 hover:bg-white/5 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-transparent px-4 py-3.5 text-sm font-medium text-slate-300 hover:bg-white/5 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <BookOpen className="h-4 w-4" />
                 How to Play
               </button>
             </div>
 
-            {latestSave && (
-              <div className="mt-7 flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-5 max-w-2xl">
-                <div className="text-xs text-slate-300">
-                  <span className="font-semibold text-white">Quick Resume:</span>{' '}
-                  {latestSave.auctionName} · {latestSave.userFranchise} · Lot{' '}
-                  <span className="font-mono text-white">
-                    {latestSave.lotNumber}/{latestSave.totalLots}
-                  </span>{' '}
-                  · Purse{' '}
-                  <span className="font-mono font-semibold text-amber-400">
-                    {formatLakhs(latestSave.userPurseRemainingLakhs)}
+            {/* Recent Saves & Quick Delete / Manage on Home Page */}
+            {(savedSeasons.length > 0 || savedAuctions.length > 0) && (
+              <div className="mt-7 border-t border-white/10 pt-5 max-w-2xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-amber-400">
+                    Saved Games & Quick Management ({savedSeasons.length + savedAuctions.length})
                   </span>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
                   <button
                     type="button"
-                    onClick={() => onResumeAuction(latestSave.id)}
+                    onClick={onOpenSavedGames}
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-400 hover:text-amber-300 whitespace-nowrap cursor-pointer"
                   >
-                    Continue Auction
+                    Manage All
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
+                </div>
 
-                  {confirmDeleteId === latestSave.id ? (
-                    <div className="inline-flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmDeleteId(null);
-                          onDeleteSaved(latestSave.id);
-                        }}
-                        className="rounded-md border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-xs font-semibold text-red-300 hover:bg-red-500/25 cursor-pointer"
+                <div className="space-y-2">
+                  {savedSeasons.slice(0, 1).map((s) => {
+                    const delKey = `season_${s.id}`;
+                    return (
+                      <div
+                        key={s.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B111E] p-3 text-xs"
                       >
-                        Confirm Delete
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                        <div className="min-w-0">
+                          <p className="font-semibold text-emerald-400 truncate">
+                            Season Snapshot: {s.tournamentName}
+                          </p>
+                          <p className="mt-0.5 text-slate-400 font-mono">
+                            {s.userFranchise} · Squad {s.userSquadCount} · Purse {formatLakhs(s.userPurseRemainingLakhs)}
+                            {s.totalFixtures > 0 ? ` · ${s.completedFixtures}/${s.totalFixtures} Matches` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onOpenSeason(s.id)}
+                            className="rounded bg-amber-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
+                          >
+                            Continue
+                          </button>
+                          {confirmDeleteKey === delKey ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmDeleteKey(null);
+                                  onDeleteSeason(s.id);
+                                }}
+                                className="rounded bg-red-500/20 border border-red-500/40 px-2 py-1 text-red-200 font-semibold cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="text-slate-400 hover:text-white cursor-pointer px-1"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey(delKey)}
+                              aria-label={`Delete ${s.tournamentName}`}
+                              className="rounded border border-red-500/20 bg-red-500/10 p-1.5 text-red-300 hover:bg-red-500/20 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {savedSeasons.length === 0 && savedAuctions.slice(0, 1).map((a) => {
+                    const delKey = `auction_${a.id}`;
+                    const isDone = a.phase === 'COMPLETED';
+                    return (
+                      <div
+                        key={a.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#0B111E] p-3 text-xs"
                       >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(latestSave.id)}
-                      className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2.5 py-1 text-xs font-medium text-slate-400 hover:border-red-500/40 hover:text-red-300 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
-                    </button>
-                  )}
+                        <div className="min-w-0">
+                          <p className="font-semibold text-amber-400 truncate">
+                            Mega Auction: {a.auctionName} ({a.phase})
+                          </p>
+                          <p className="mt-0.5 text-slate-400 font-mono">
+                            {a.userFranchise} · Lot {a.lotNumber}/{a.totalLots} · Purse {formatLakhs(a.userPurseRemainingLakhs)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {isDone ? (
+                            <button
+                              type="button"
+                              onClick={() => onCreateSeasonFromAuction(a.id)}
+                              className="rounded bg-amber-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
+                            >
+                              Review Squads
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onResumeAuction(a.id)}
+                              className="rounded bg-amber-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
+                            >
+                              Resume
+                            </button>
+                          )}
+                          {confirmDeleteKey === delKey ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmDeleteKey(null);
+                                  onDeleteAuction(a.id);
+                                }}
+                                className="rounded bg-red-500/20 border border-red-500/40 px-2 py-1 text-red-200 font-semibold cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="text-slate-400 hover:text-white cursor-pointer px-1"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey(delKey)}
+                              aria-label={`Delete ${a.auctionName}`}
+                              className="rounded border border-red-500/20 bg-red-500/10 p-1.5 text-red-300 hover:bg-red-500/20 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -177,7 +318,7 @@ export function HomeView({
               <div className="absolute inset-0 bg-gradient-to-t from-[#050811] via-[#050811]/35 to-transparent" />
               <div className="absolute bottom-5 left-5 right-5 flex items-end justify-between gap-4">
                 <div>
-                  <p className="text-xs font-semibold text-amber-400">Mega & 2026 Mock Modes</p>
+                  <p className="text-xs font-semibold text-amber-400">Mega Auction War Room</p>
                   <p className="mt-0.5 font-display text-2xl font-bold text-white">
                     Championship Broadcast Desk
                   </p>
@@ -204,150 +345,72 @@ export function HomeView({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-400">
                   <Trophy className="h-3.5 w-3.5" />
-                  <span>Championship Squad Architecture</span>
+                  <span>Direct Auction-to-Season Continuity</span>
                 </div>
                 <h2 className="mt-1 font-display text-xl font-bold text-white">
-                  Purse Discipline & Dynamic Salary Caps
+                  10 Auction Squads Enter the IPL
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                  Balance openers, finishers, keepers, and death pacers while nine independent AI franchises adapt in real time.
+                  Every player acquired, purchase price, and remaining purse rolls directly into your Season Snapshot without rebuilding squads.
                 </p>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Full-Width Architectural Pillars Strip (Hairline Divided) */}
+        {/* Full-Width Architectural Pillars Strip (Interactive Utility Links + Real Stats) */}
         <section className="mt-14 grid grid-cols-1 divide-y divide-white/10 border-y border-white/10 sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4">
           <div className="py-6 sm:px-6 first:sm:pl-0">
             <p className="font-mono text-3xl font-bold text-white">10 Teams</p>
-            <p className="mt-1.5 text-sm font-semibold text-amber-400">Independent AI Rivals</p>
+            <p className="mt-1.5 text-sm font-semibold text-amber-400">9 Independent AI Rivals</p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
               Every rival tracks purse reserves, role quotas, home venue fit, and transparent bid reasoning.
             </p>
           </div>
-          <div className="py-6 sm:px-6">
-            <p className="font-mono text-3xl font-bold text-white">519 Players</p>
-            <p className="mt-1.5 text-sm font-semibold text-amber-400">47 Ordered Auction Sets</p>
+          <button
+            type="button"
+            onClick={onOpenPlayerPool}
+            className="py-6 sm:px-6 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+          >
+            <p className="font-mono text-3xl font-bold text-white">518 Players</p>
+            <p className="mt-1.5 text-sm font-semibold text-amber-400">48 Ordered Auction Sets →</p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              Complete auction list factoring ICC T20I rankings, last-year form, recent form, and availability.
+              Explore the complete Mega Auction player pool, fair values, ICC T20I rankings, and base prices.
             </p>
-          </div>
-          <div className="py-6 sm:px-6">
+          </button>
+          <button
+            type="button"
+            onClick={onOpenVenues}
+            className="py-6 sm:px-6 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+          >
             <p className="font-mono text-3xl font-bold text-white">10 Stadiums</p>
-            <p className="mt-1.5 text-sm font-semibold text-amber-400">Pitch & Match Conditions</p>
+            <p className="mt-1.5 text-sm font-semibold text-amber-400">Pitch & Match Conditions →</p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
               Chepauk turn, Wankhede bounce, and simulated evening dew shift role values dynamically.
             </p>
-          </div>
-          <div className="py-6 sm:px-6 last:lg:pr-0">
-            <p className="font-mono text-3xl font-bold text-white">Save & Test</p>
-            <p className="mt-1.5 text-sm font-semibold text-amber-400">Atomic Persistence & Seeds</p>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSavedGames}
+            className="py-6 sm:px-6 last:lg:pr-0 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+          >
+            <p className="font-mono text-3xl font-bold text-white">Save & Continue</p>
+            <p className="mt-1.5 text-sm font-semibold text-amber-400">Season Snapshots →</p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-              Pause or save after any lot, resume instantly, or run seeded 10-AI league simulations.
+              Pause mid-auction or lock finalised 10-team Season Snapshots ready for Tournament Setup.
             </p>
-          </div>
+          </button>
         </section>
       </main>
-
-      {/* Saved Games Modal */}
-      {showSavesDrawer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-2xl rounded-xl border border-white/15 bg-[#0B111E] p-6">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
-              <div>
-                <h2 className="font-display text-2xl font-bold text-white">Saved Auctions</h2>
-                <p className="text-xs text-slate-400">
-                  Resume an active room or review completed squad reports.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSavesDrawer(false)}
-                className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
-                aria-label="Close saved auctions dialog"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="mt-4 max-h-[60vh] divide-y divide-white/10 overflow-y-auto pr-1">
-              {loadingSaves ? (
-                <p className="py-8 text-center text-sm text-slate-400">Loading saved auctions...</p>
-              ) : savedAuctions.length === 0 ? (
-                <div className="py-10 text-center">
-                  <p className="text-sm text-slate-300">No saved auctions found yet.</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowSavesDrawer(false);
-                      onStartNew();
-                    }}
-                    className="mt-4 rounded-lg bg-amber-500 px-5 py-2.5 text-xs font-bold text-slate-950 cursor-pointer"
-                  >
-                    Configure New Auction
-                  </button>
-                </div>
-              ) : (
-                savedAuctions.map((save) => {
-                  const fInfo = FRANCHISE_BY_CODE[save.userFranchise];
-                  return (
-                    <div
-                      key={save.id}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-xs text-slate-400">
-                          <span className="font-semibold text-white">{fInfo?.code}</span>
-                          <span>·</span>
-                          <span>{save.mode === 'MOCK_2026' ? '2026 Mock' : 'Mega Auction'}</span>
-                          <span>·</span>
-                          <span>{save.phase}</span>
-                        </div>
-                        <p className="mt-1 truncate text-sm font-semibold text-white">
-                          {save.auctionName}
-                        </p>
-                        <p className="mt-0.5 font-mono text-xs text-slate-400">
-                          Lot {save.lotNumber}/{save.totalLots} · Squad {save.userSquadCount} · Purse{' '}
-                          {formatLakhs(save.userPurseRemainingLakhs)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowSavesDrawer(false);
-                            onResumeAuction(save.id);
-                          }}
-                          className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
-                        >
-                          {save.phase === 'COMPLETED' ? 'View Results' : 'Resume'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteSaved(save.id)}
-                          aria-label={`Delete ${save.auctionName}`}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* How to Play Modal */}
       {showRules && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
           <div className="w-full max-w-2xl rounded-xl border border-white/15 bg-[#0B111E] p-6">
             <div className="flex items-center justify-between border-b border-white/10 pb-4">
-              <h2 className="font-display text-2xl font-bold text-white">How to Play IPL AI Auction</h2>
+              <h2 className="font-display text-2xl font-bold text-white">
+                How to Play IPL Franchise Manager
+              </h2>
               <button
                 type="button"
                 onClick={() => setShowRules(false)}
@@ -359,27 +422,27 @@ export function HomeView({
             </div>
             <div className="mt-4 max-h-[65vh] space-y-4 overflow-y-auto pr-1 text-sm text-slate-300 leading-relaxed">
               <div>
-                <h3 className="font-semibold text-white">1. Franchise Selection & Setup</h3>
+                <h3 className="font-semibold text-white">1. Franchise Selection & Mega Auction</h3>
                 <p className="mt-1 text-slate-400">
-                  Choose any of the ten IPL franchises and pick Mega Auction or 2026 Mock Auction rules. The other nine franchises are operated by independent AI agents.
+                  Choose any of the ten IPL franchises under Mega Auction rules (₹120 Cr purse, 18–25 squad, max 8 overseas). The nine rival franchises are operated independently by AI bidders.
                 </p>
               </div>
               <div>
                 <h3 className="font-semibold text-white">2. Bidding Increments & Purse Protection</h3>
                 <p className="mt-1 text-slate-400">
-                  Bids rise in IPL steps (+₹5L under ₹1 Cr, +₹10L up to ₹2 Cr, +₹20L up to ₹5 Cr, and +₹25L above ₹5 Cr). The engine automatically reserves ₹30L per mandatory unfilled slot.
+                  Bids rise in authentic IPL steps (+₹5L under ₹1 Cr, +₹10L up to ₹2 Cr, +₹20L up to ₹5 Cr, and +₹25L above ₹5 Cr). The engine reserves ₹30L per mandatory unfilled squad slot.
                 </p>
               </div>
               <div>
-                <h3 className="font-semibold text-white">3. Overseas Limit & Squad Balance</h3>
+                <h3 className="font-semibold text-white">3. Squad Review & Rule Check</h3>
                 <p className="mt-1 text-slate-400">
-                  Stay within your overseas limit (default 8) and cover openers, middle-order anchors, finishers, wicketkeepers, pace bowlers, and spinners.
+                  Once all sets complete, review all ten auction squads on the confirmation screen, resolve any roster shortfalls from the unsold pool if needed, and lock your Season Snapshot.
                 </p>
               </div>
               <div>
-                <h3 className="font-semibold text-white">4. Dynamic Valuations & Salary Caps</h3>
+                <h3 className="font-semibold text-white">4. Direct Entry into IPL Tournament</h3>
                 <p className="mt-1 text-slate-400">
-                  Player valuations and salary caps factor in ICC T20I rankings, last-year & recent form, national availability, and stadium pitch conditions.
+                  Proceed to Tournament Setup with your exact auction squads, configure season rules and Manual Control defaults, and compete across the 94-match season (90 league matches + 4 playoffs).
                 </p>
               </div>
             </div>
@@ -392,7 +455,7 @@ export function HomeView({
                 }}
                 className="rounded-lg bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
               >
-                Start Setup
+                Start Mega Auction
               </button>
             </div>
           </div>

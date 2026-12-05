@@ -93,9 +93,7 @@ export function PlayerDetailModal({ player, onClose }: PlayerDetailModalProps) {
             <p className="font-semibold text-white">Season Eligibility & Valuation</p>
             <p className="text-slate-400">
               Season Pool:{' '}
-              <span className="text-slate-200">
-                {player.eligibility.seasonId === 'MOCK_2026' ? '2026 Mock Auction' : 'Mega Auction'}
-              </span>
+              <span className="text-slate-200">Mega Auction</span>
             </p>
             <p className="text-slate-400">
               Base Auction Price:{' '}

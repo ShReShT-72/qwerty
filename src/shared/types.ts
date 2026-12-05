@@ -33,7 +33,7 @@ export type TacticalRoleTag =
   | 'Part-time Bowl'
   | 'Captaincy';
 
-export type AuctionMode = 'MEGA_AUCTION' | 'MOCK_2026';
+export type AuctionMode = 'MEGA_AUCTION';
 
 export type AuctionSpeed = 'RELAXED' | 'STANDARD' | 'FAST';
 
@@ -121,6 +121,7 @@ export interface SeasonEligibility {
 export interface AuctionPlayer extends PlayerProfile {
   eligibility: SeasonEligibility;
   salaryCapLakhs: number;
+  urgentSalaryCapLakhs?: number;
   fairMarketValueLakhs: number;
 }
 
@@ -290,6 +291,7 @@ export interface AuctionState {
   hasActiveBid: boolean;
   countdownSeconds: number;
   maxCountdownSeconds: number;
+  stateVersion?: number;
   franchises: Record<FranchiseCode, FranchiseState>;
   soldPlayers: Array<{
     player: AuctionPlayer;
@@ -377,4 +379,510 @@ export interface AuctionResultsReport {
   }>;
   unsoldPlayers: AuctionPlayer[];
   franchiseSummaries: FranchiseResultSummary[];
+}
+
+export type MatchSimSpeed = 'BALL_BY_BALL' | 'OVER_BY_OVER' | 'FAST';
+
+export type VenueDistributionMode = 'HOME_AND_AWAY' | 'NEUTRAL_ROTATION';
+
+export interface ControlSettings {
+  manualControl: boolean; // True by default
+  autoPlayingXI: boolean;
+  autoBattingOrder: boolean;
+  autoBowlingChanges: boolean;
+  autoImpactPlayer: boolean;
+  fullAutoMatch: boolean;
+}
+
+export interface TournamentSetupConfig {
+  tournamentName: string;
+  startDate: string;
+  oversPerInnings: number;
+  leagueMatchesPerTeam: number;
+  totalLeagueMatches: number;
+  playoffMatches: number;
+  playoffQualifiers: number;
+  maxOverseasInXI: number;
+  maxOversPerBowler: number;
+  impactPlayerEnabled: boolean;
+  pointsPerWin: number;
+  pointsPerNoResult: number;
+  matchSpeed: MatchSimSpeed;
+  venueDistribution: VenueDistributionMode;
+  minRestDays: number;
+  matchesPerDay: number;
+  controlSettings: ControlSettings;
+}
+
+export type TournamentStage = 'PRE_TOURNAMENT' | 'LEAGUE_STAGE' | 'PLAYOFFS' | 'COMPLETED';
+
+export type MatchStatus = 'UPCOMING' | 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED';
+
+export interface MatchResultSummary {
+  winner: FranchiseCode | null;
+  loser: FranchiseCode | null;
+  isTie: boolean;
+  isNoResult: boolean;
+  superOverPlayed?: boolean;
+  marginText: string;
+  homeScoreText: string;
+  awayScoreText: string;
+  playerOfTheMatchId?: string;
+  playerOfTheMatchName?: string;
+}
+
+export type MatchPrepStage =
+  | 'SELECTING_XI'
+  | 'TOSS'
+  | 'MATCH_READY'
+  | 'IN_PROGRESS'
+  | 'COMPLETED';
+
+export type TossDecision = 'BAT' | 'BOWL';
+
+export type MatchControlMode = 'MANUAL_SINGLE_TEAM' | 'AI_SIMULATE_BOTH';
+
+export type FixtureMatchType =
+  | 'LEAGUE'
+  | 'QUALIFIER_1'
+  | 'ELIMINATOR'
+  | 'QUALIFIER_2'
+  | 'FINAL';
+
+export interface TeamMatchSelection {
+  franchiseCode: FranchiseCode;
+  isHuman: boolean;
+  playingXIIds: string[];
+  captainId: string;
+  viceCaptainId: string;
+  wicketkeeperId: string;
+  battingOrderIds: string[];
+  preferredBowlerIds: string[];
+  substituteBenchIds: string[];
+  impactPlayerCandidateIds: string[];
+  primaryImpactPlayerId: string | null;
+  isConfirmed: boolean;
+  selectionReasoning?: string;
+}
+
+export interface MatchPreparationState {
+  fixtureId: string;
+  matchNumber: number;
+  stage: MatchPrepStage;
+  controlMode?: MatchControlMode;
+  controlledFranchise?: FranchiseCode | null;
+  controlSettingsOverride?: ControlSettings | null;
+  homeSelection: TeamMatchSelection;
+  awaySelection: TeamMatchSelection;
+  tossWinner: FranchiseCode | null;
+  tossCaller: FranchiseCode | null;
+  tossCoinFace: 'HEADS' | 'TAILS' | null;
+  tossDecision: TossDecision | null;
+  tossReasoning: string | null;
+  tossCompletedAt: string | null;
+  readyAt: string | null;
+  updatedAt: string;
+}
+
+export interface MatchSelectionValidationResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  metrics: {
+    selectedCount: number;
+    overseasCount: number;
+    eligibleBowlersCount: number;
+    wicketkeepersInXI: number;
+    benchCount: number;
+    impactCandidatesCount: number;
+  };
+}
+
+export type DismissalKind =
+  | 'BOWLED'
+  | 'CAUGHT'
+  | 'LBW'
+  | 'RUN_OUT'
+  | 'STUMPED'
+  | 'HIT_WICKET';
+
+export type ExtraKind = 'NONE' | 'WIDE' | 'NO_BALL' | 'BYE' | 'LEG_BYE';
+
+export type LiveMatchPhase =
+  | 'LIVE'
+  | 'WAITING_NEXT_BATTER'
+  | 'WAITING_BOWLER'
+  | 'WAITING_IMPACT_PLAYER'
+  | 'INNINGS_BREAK'
+  | 'COMPLETED';
+
+export interface BatterInningsEntry {
+  playerId: string;
+  name: string;
+  role: PlayingRole;
+  isOverseas: boolean;
+  battingPosition: number;
+  runs: number;
+  balls: number;
+  fours: number;
+  sixes: number;
+  isOut: boolean;
+  dismissalKind: DismissalKind | null;
+  dismissalText: string;
+  bowlerId: string | null;
+  fielderId: string | null;
+}
+
+export interface BowlerInningsEntry {
+  playerId: string;
+  name: string;
+  role: PlayingRole;
+  isOverseas: boolean;
+  legalBalls: number;
+  maidens: number;
+  runsConceded: number;
+  wickets: number;
+  wides: number;
+  noBalls: number;
+  dots: number;
+  foursConceded: number;
+  sixesConceded: number;
+}
+
+export interface FallOfWicketEntry {
+  wicketNumber: number;
+  score: number;
+  oversText: string;
+  batterId: string;
+  batterName: string;
+  dismissalText: string;
+}
+
+export interface DeliveryBallEvent {
+  sequence: number;
+  overNumber: number; // 1-indexed over
+  ballInOver: number; // legal ball index (1-6) or current index before legal increment
+  legalBall: boolean;
+  strikerId: string;
+  strikerName: string;
+  nonStrikerId: string;
+  bowlerId: string;
+  bowlerName: string;
+  batRuns: number;
+  extraRuns: number;
+  totalRuns: number;
+  extraKind: ExtraKind;
+  isBoundaryFour: boolean;
+  isSix: boolean;
+  isWicket: boolean;
+  dismissalKind: DismissalKind | null;
+  dismissedPlayerId: string | null;
+  fielderId: string | null;
+  scoreAfter: number;
+  wicketsAfter: number;
+  oversAfterText: string;
+  label: string; // e.g., "0", "1", "4", "6", "W", "Wd", "Nb+4"
+}
+
+export interface InningsScorecard {
+  inningsNumber: 1 | 2;
+  battingFranchise: FranchiseCode;
+  bowlingFranchise: FranchiseCode;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  maxBalls: number;
+  target: number | null;
+  isCompleted: boolean;
+  completionReason: 'TARGET_CHASED' | 'ALL_OUT' | 'OVERS_COMPLETED' | null;
+  extras: {
+    wides: number;
+    noBalls: number;
+    byes: number;
+    legByes: number;
+    penalties: number;
+    total: number;
+  };
+  activeXIIds: string[];
+  battingOrderIds: string[];
+  strikerId: string | null;
+  nonStrikerId: string | null;
+  currentBowlerId: string | null;
+  lastOverBowlerId: string | null;
+  currentOverRuns: number;
+  currentOverEvents: DeliveryBallEvent[];
+  currentPartnershipRuns: number;
+  currentPartnershipBalls: number;
+  battingCard: BatterInningsEntry[];
+  bowlingCard: BowlerInningsEntry[];
+  fallOfWickets: FallOfWicketEntry[];
+  deliveries: DeliveryBallEvent[];
+}
+
+export interface ImpactSubstitutionRecord {
+  franchiseCode: FranchiseCode;
+  inningsNumber: 1 | 2;
+  subInPlayerId: string;
+  subInPlayerName: string;
+  replacedPlayerId: string;
+  replacedPlayerName: string;
+  overText: string;
+  reason: string;
+}
+
+export interface MatchCommentaryEntry {
+  id: string;
+  inningsNumber: 1 | 2;
+  overText: string;
+  eventType: 'INFO' | 'DOT' | 'RUN' | 'FOUR' | 'SIX' | 'WICKET' | 'EXTRA' | 'OVER_END' | 'MILESTONE' | 'RESULT';
+  text: string;
+  scoreText: string;
+}
+
+export interface PendingMatchDecision {
+  type: 'SELECT_NEXT_BATTER' | 'SELECT_BOWLER' | 'IMPACT_PLAYER_DECISION';
+  teamCode: FranchiseCode;
+  promptTitle: string;
+  promptDescription: string;
+  eligiblePlayerIds: string[];
+  replaceablePlayerIds?: string[];
+  dismissedPlayerId?: string;
+  dismissalText?: string;
+  overNumber?: number;
+}
+
+export interface LiveMatchState {
+  seasonId: string;
+  fixtureId: string;
+  matchNumber: number;
+  controlMode: MatchControlMode;
+  controlledFranchise: FranchiseCode | null;
+  opposingFranchise: FranchiseCode | null;
+  controlSettings: ControlSettings;
+  speed: MatchSimSpeed;
+  phase: LiveMatchPhase;
+  currentInningsIndex: 0 | 1;
+  innings: [InningsScorecard, InningsScorecard | null];
+  impactSubUsed: {
+    home: ImpactSubstitutionRecord | null;
+    away: ImpactSubstitutionRecord | null;
+  };
+  impactPromptShown: {
+    home: boolean;
+    away: boolean;
+  };
+  pendingDecision: PendingMatchDecision | null;
+  impactPreviousState?: {
+    phase: LiveMatchPhase;
+    pendingDecision: PendingMatchDecision | null;
+  } | null;
+  commentary: MatchCommentaryEntry[];
+  result: MatchResultSummary | null;
+  deliveryCounter: number;
+  rngState: number;
+  startedAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+export interface StandingsRow {
+  position: number;
+  franchiseCode: FranchiseCode;
+  franchiseName: string;
+  played: number;
+  won: number;
+  lost: number;
+  tied: number;
+  noResult: number;
+  points: number;
+  runsFor: number;
+  ballsFaced: number;
+  runsAgainst: number;
+  ballsBowled: number;
+  netRunRate: number;
+  qualified: boolean;
+  recentForm: Array<'W' | 'L' | 'T' | 'NR'>;
+}
+
+export interface TournamentLeaderEntry {
+  playerId: string;
+  playerName: string;
+  franchiseCode: FranchiseCode;
+  role: PlayingRole;
+  isOverseas: boolean;
+  matches: number;
+  innings: number;
+  runs: number;
+  highestScore: number;
+  battingAverage: number;
+  strikeRate: number;
+  fours: number;
+  sixes: number;
+  fifties: number;
+  hundreds: number;
+  wickets: number;
+  oversText: string;
+  runsConceded: number;
+  bowlingAverage: number;
+  economy: number;
+  bowlingStrikeRate: number;
+  bestBowlingText: string;
+}
+
+export interface TournamentFixture {
+  id: string;
+  matchNumber: number;
+  matchday: number;
+  scheduledDate: string;
+  homeFranchise: FranchiseCode;
+  awayFranchise: FranchiseCode;
+  venueId: string;
+  venueName: string;
+  venueCity: string;
+  pairType: 'DOUBLE_LEG_1' | 'DOUBLE_LEG_2' | 'SINGLE_CROSS';
+  matchType?: FixtureMatchType;
+  playoffLabel?: string;
+  status: MatchStatus;
+  result: MatchResultSummary | null;
+  preparation?: MatchPreparationState | null;
+  matchState?: LiveMatchState | null;
+  statsApplied?: boolean;
+}
+
+export interface FranchiseScheduleValidationStats {
+  total: number;
+  home: number;
+  away: number;
+  uniqueOpponents: number;
+  twicePlayedOpponents: number;
+  oncePlayedOpponents: number;
+}
+
+export interface FixtureValidationSummary {
+  valid: boolean;
+  totalFixtures: number;
+  roundsCount: number;
+  teamCounts: Record<FranchiseCode, FranchiseScheduleValidationStats>;
+  doubleLegPairsCount: number;
+  singleLegPairsCount: number;
+  oppositeHomeAwayVerified: boolean;
+  duplicateOrderedFixtures: number;
+  missingPairMatchups: number;
+  sameRoundOverlaps: number;
+  sameDayOverlaps: number;
+  minRestDaysConfigured: number;
+  minRestDaysObserved: number;
+  invalidFranchiseRefs: number;
+  invalidVenueRefs: number;
+  venueCounts: Record<string, number>;
+  errors: string[];
+}
+
+export interface TournamentPlayerSeasonStats {
+  matches: number;
+  inningsBatted: number;
+  runs: number;
+  ballsFaced: number;
+  notOuts: number;
+  highestScore: number;
+  fours: number;
+  sixes: number;
+  fifties: number;
+  hundreds: number;
+  inningsBowled: number;
+  oversBowledBalls: number;
+  runsConceded: number;
+  wickets: number;
+  maidens: number;
+  bestBowlingWickets: number;
+  bestBowlingRuns: number;
+  catches: number;
+  runOuts: number;
+  stumpings: number;
+  playerOfTheMatchAwards: number;
+}
+
+export interface TournamentPlayerRecord extends AcquiredPlayer {
+  battingStyle: string;
+  bowlingStyle: string;
+  age: number | null;
+  attributes: PlayerAttributes;
+  careerStats: PlayerStats;
+  seasonStats: TournamentPlayerSeasonStats;
+  isAvailable: boolean;
+}
+
+export interface SquadComplianceIssue {
+  franchiseCode: FranchiseCode;
+  severity: 'ERROR' | 'WARNING';
+  code: 'MIN_SQUAD_SHORT' | 'OVERSEAS_EXCEEDED' | 'NO_WICKETKEEPER' | 'LOW_BOWLERS';
+  message: string;
+}
+
+export interface SeasonFranchiseSnapshot {
+  code: FranchiseCode;
+  name: string;
+  shortName: string;
+  city: string;
+  homeVenueId: string;
+  primaryColor: string;
+  secondaryColor: string;
+  titles: number;
+  isHuman: boolean;
+  strategy: AIStrategyProfile;
+  initialPurseLakhs: number;
+  purseRemainingLakhs: number;
+  totalSpentLakhs: number;
+  squad: TournamentPlayerRecord[];
+  analysis: SquadAnalysis;
+}
+
+export type SeasonLifecycleStatus =
+  | 'SQUAD_FINALIZED'
+  | 'TOURNAMENT_SETUP_READY'
+  | 'TOURNAMENT_ACTIVE';
+
+export interface SeasonSnapshot {
+  id: string;
+  sourceAuctionId: string;
+  createdAt: string;
+  updatedAt: string;
+  status: SeasonLifecycleStatus;
+  tournamentStage: TournamentStage;
+  auctionConfig: AuctionConfig;
+  auctionSeed: number;
+  userFranchise: FranchiseCode;
+  franchises: Record<FranchiseCode, SeasonFranchiseSnapshot>;
+  unsoldPoolIds: string[];
+  auctionSummary: {
+    auctionName: string;
+    totalPlayersAuctioned: number;
+    totalSold: number;
+    totalUnsold: number;
+    totalMoneySpentLakhs: number;
+    highestPricedPlayers: AuctionResultsReport['highestPricedPlayers'];
+  };
+  tournamentConfig: TournamentSetupConfig;
+  complianceIssues: SquadComplianceIssue[];
+  fixtures: TournamentFixture[];
+  scheduleGeneratedAt: string | null;
+  scheduleValidation: FixtureValidationSummary | null;
+  champion?: FranchiseCode | null;
+  runnerUp?: FranchiseCode | null;
+}
+
+export interface SavedSeasonMeta {
+  id: string;
+  sourceAuctionId: string;
+  tournamentName: string;
+  auctionName: string;
+  userFranchise: FranchiseCode;
+  status: SeasonLifecycleStatus;
+  tournamentStage: TournamentStage;
+  totalFixtures: number;
+  completedFixtures: number;
+  userSquadCount: number;
+  userPurseRemainingLakhs: number;
+  updatedAt: string;
+  createdAt: string;
 }

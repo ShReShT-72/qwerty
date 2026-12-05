@@ -7,9 +7,15 @@ interface ResultsViewProps {
   report: AuctionResultsReport;
   userFranchise?: FranchiseCode;
   onStartNew?: () => void;
+  onContinueToSquadReview?: () => void;
 }
 
-export function ResultsView({ report, userFranchise, onStartNew }: ResultsViewProps) {
+export function ResultsView({
+  report,
+  userFranchise,
+  onStartNew,
+  onContinueToSquadReview
+}: ResultsViewProps) {
   const [selectedTeam, setSelectedTeam] = useState<FranchiseCode>(
     userFranchise ?? report.franchiseSummaries[0]?.code ?? 'CSK'
   );
@@ -25,22 +31,33 @@ export function ResultsView({ report, userFranchise, onStartNew }: ResultsViewPr
       <header className="flex flex-col gap-4 border-b border-white/[0.08] pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-widest text-amber-400">
-            {report.mode === 'MOCK_2026' ? '2026 Mock Auction' : 'Mega Auction'} · Seed{' '}
+            Mega Auction · Seed{' '}
             <span className="font-mono tabular-nums">{report.seed}</span>
           </p>
           <h1 className="mt-1.5 font-display text-4xl font-extrabold text-white sm:text-5xl">
             {report.auctionName} — Final Results
           </h1>
         </div>
-        {onStartNew && (
-          <button
-            type="button"
-            onClick={onStartNew}
-            className="rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-6 py-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 whitespace-nowrap cursor-pointer shrink-0"
-          >
-            Start New Auction
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {onStartNew && (
+            <button
+              type="button"
+              onClick={onStartNew}
+              className="rounded-lg border border-white/15 bg-[#0B111E] px-5 py-3 text-xs font-semibold text-white hover:bg-white/10 whitespace-nowrap cursor-pointer shrink-0"
+            >
+              Start New Auction
+            </button>
+          )}
+          {onContinueToSquadReview && (
+            <button
+              type="button"
+              onClick={onContinueToSquadReview}
+              className="rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-6 py-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 whitespace-nowrap cursor-pointer shrink-0"
+            >
+              Finalize Squads & Start Tournament
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Hairline-Divided League Summary Strip */}

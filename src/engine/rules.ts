@@ -3,6 +3,7 @@ import type {
   AuctionMode,
   AuctionPlayer,
   AuctionSpeed,
+  ControlSettings,
   FranchiseCode,
   FranchiseState
 } from '../shared/types.ts';
@@ -12,26 +13,10 @@ import { FRANCHISE_BY_CODE } from '../data/franchises.ts';
 export const MIN_PLAYER_RESERVE_LAKHS = 30; // Minimum base price kept in reserve for mandatory unfilled slots
 
 export function getDefaultAuctionConfig(
-  mode: AuctionMode = 'MEGA_AUCTION',
+  _mode: AuctionMode = 'MEGA_AUCTION',
   userFranchise: FranchiseCode = 'CSK'
 ): AuctionConfig {
   const homeVenueId = FRANCHISE_BY_CODE[userFranchise]?.homeVenueId ?? 'wankhede';
-  if (mode === 'MOCK_2026') {
-    return {
-      auctionName: '2026 Mock IPL Auction',
-      mode: 'MOCK_2026',
-      userFranchise,
-      startingPurseLakhs: 10000, // ₹100.00 Cr
-      maxSquadSize: 22,
-      minSquadSize: 16,
-      maxOverseas: 8,
-      poolPreset: 'FULL',
-      speed: 'STANDARD',
-      activeVenueId: homeVenueId,
-      venueImpactEnabled: true,
-      simulatedConditions: { ...DEFAULT_SIMULATED_CONDITIONS }
-    };
-  }
   return {
     auctionName: 'IPL Grand Mega Auction',
     mode: 'MEGA_AUCTION',
@@ -48,6 +33,8 @@ export function getDefaultAuctionConfig(
   };
 }
 
+export const BID_EXTENSION_SECONDS = 3;
+
 export function getCountdownSecondsForSpeed(speed: AuctionSpeed): number {
   switch (speed) {
     case 'RELAXED':
@@ -58,6 +45,19 @@ export function getCountdownSecondsForSpeed(speed: AuctionSpeed): number {
     default:
       return 8;
   }
+}
+
+export function computeExtendedCountdownSeconds(
+  currentRemainingSeconds: number,
+  maxSeconds: number,
+  extensionSeconds: number = BID_EXTENSION_SECONDS
+): number {
+  const safeCurrent = Number.isFinite(currentRemainingSeconds)
+    ? Math.max(0, currentRemainingSeconds)
+    : 0;
+  const safeMax = Number.isFinite(maxSeconds) && maxSeconds > 0 ? maxSeconds : 5;
+  const extended = Math.min(safeCurrent + extensionSeconds, safeMax);
+  return Math.round(extended * 1000) / 1000;
 }
 
 export function getBidIncrementLakhs(currentBidLakhs: number): number {
@@ -140,4 +140,15 @@ export function formatLakhs(lakhs: number): string {
     return `₹${crores.toFixed(2)} Cr`;
   }
   return `₹${lakhs} L`;
+}
+
+export function getDefaultControlSettings(): ControlSettings {
+  return {
+    manualControl: true,
+    autoPlayingXI: false,
+    autoBattingOrder: false,
+    autoBowlingChanges: false,
+    autoImpactPlayer: false,
+    fullAutoMatch: false
+  };
 }
