@@ -148,6 +148,7 @@ const CUSTOM_FAIR_PRICE_RANGES: Record<
   'josh hazlewood': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
   'kagiso rabada': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
   'kl rahul': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
+  'kuldeep yadav': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
   'cameron green': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
   'abhishek sharma': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
   'mitchell marsh': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
@@ -2686,6 +2687,7 @@ for (const seed of VERIFIED_SEEDS) {
 
 // Known Spinners & Fast Bowlers in Mock_list_acfe5d4d.txt outside VERIFIED_SEEDS so role mapping is accurate
 const KNOWN_SPINNERS = new Set([
+  'kuldeep yadav',
   'allah ghazanfar',
   'm siddharth',
   'harsh dubey',
@@ -2780,6 +2782,7 @@ const KNOWN_PARTIAL_AVAILABILITY = new Set([
 ]);
 
 const KNOWN_NATIONAL_REGULARS = new Set([
+  'kuldeep yadav',
   'daryl mitchell',
   'matt henry',
   'jacob duffy',
@@ -3368,6 +3371,20 @@ function parseMegaAuctionFile(): { setOrder: string[]; entries: ParsedListEntry[
       roleOverride: 'Batter',
       battingStyleOverride: 'Right-hand bat',
       bowlingStyleOverride: 'Does not bowl'
+    });
+  }
+  if (!entries.some((e) => normalizeName(e.name) === 'kuldeep yadav')) {
+    entries.push({
+      setName: 'Marquee Set 1',
+      originalSetName: 'Marquee Set 1',
+      name: 'Kuldeep Yadav',
+      rawRole: 'Bowler',
+      isOS: false,
+      baseLakhs: 200,
+      cappedOverride: 'Capped',
+      roleOverride: 'Spin Bowler',
+      battingStyleOverride: 'Left-hand bat',
+      bowlingStyleOverride: 'Left-arm wrist spin'
     });
   }
 
