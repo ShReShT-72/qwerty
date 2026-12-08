@@ -4,6 +4,7 @@ import type { FranchiseCode, SeasonSnapshot } from '../../shared/types.ts';
 import { FRANCHISES } from '../../data/franchises.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface SquadReadyViewProps {
   season: SeasonSnapshot;
@@ -12,6 +13,8 @@ interface SquadReadyViewProps {
   onStartTournament: () => void;
   onViewDetailedResults: () => void;
   resolvingCompliance: boolean;
+  onSaveGame?: () => void | Promise<void>;
+  savingPortable?: boolean;
 }
 
 export function SquadReadyView({
@@ -19,7 +22,9 @@ export function SquadReadyView({
   onResolveCompliance,
   onStartTournament,
   onViewDetailedResults,
-  resolvingCompliance
+  resolvingCompliance,
+  onSaveGame,
+  savingPortable = false
 }: SquadReadyViewProps) {
   const [selectedCode, setSelectedCode] = useState<FranchiseCode>(season.userFranchise);
   const gridRef = useRef<HTMLElement | null>(null);
@@ -48,8 +53,11 @@ export function SquadReadyView({
           </p>
         </div>
 
-        {/* Two Primary Actions as Specified */}
+        {/* Primary Actions */}
         <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {onSaveGame && (
+            <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+          )}
           <button
             type="button"
             onClick={scrollToSquads}

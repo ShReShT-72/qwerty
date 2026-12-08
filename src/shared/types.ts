@@ -243,7 +243,7 @@ export interface AuctionConfig {
   userFranchise: FranchiseCode;
   startingPurseLakhs: number; // e.g., 12000 = ₹120 Cr
   maxSquadSize: number; // e.g., 25
-  minSquadSize: number; // e.g., 18
+  minSquadSize: number; // e.g., 24
   maxOverseas: number; // e.g., 8
   poolPreset: PoolPreset;
   speed: AuctionSpeed;
@@ -271,8 +271,43 @@ export type AuctionLifecyclePhase =
   | 'GOING_TWICE'
   | 'SOLD'
   | 'UNSOLD'
+  | 'SET_TRANSITION'
   | 'PAUSED'
   | 'COMPLETED';
+
+export interface AuctionSetTransitionState {
+  id: string;
+  completedSetNumber: number;
+  totalSets: number;
+  completedSetName: AuctionSet;
+  completedSetCategory: string;
+  playersProcessedCount: number;
+  playersTotalInSet: number;
+  playersSoldCount: number;
+  playersUnsoldCount: number;
+  totalSpentLakhs: number;
+  highestSale: {
+    playerName: string;
+    franchiseCode: FranchiseCode;
+    priceLakhs: number;
+  } | null;
+  isFinalSet: boolean;
+  completionReason: 'SET_EXHAUSTED' | 'ALL_SQUADS_FULL';
+  nextSetNumber: number | null;
+  nextSetName: AuctionSet | null;
+  nextSetCategory: string | null;
+  nextSetPlayerCount: number;
+  nextSetPreviewPlayers: Array<{
+    playerId: string;
+    name: string;
+    role: PlayingRole;
+    nationality: string;
+    isOverseas?: boolean;
+    basePriceLakhs: number;
+  }>;
+  nextPlayerIndex: number | null;
+  enteredAt: string;
+}
 
 export interface AuctionState {
   id: string;
@@ -282,6 +317,7 @@ export interface AuctionState {
   seed: number;
   phase: AuctionLifecyclePhase;
   phaseBeforePause: AuctionLifecyclePhase | null;
+  setTransition?: AuctionSetTransitionState | null;
   lotNumber: number;
   queuePlayerIds: string[];
   currentPlayerIndex: number;
@@ -886,3 +922,127 @@ export interface SavedSeasonMeta {
   updatedAt: string;
   createdAt: string;
 }
+
+export type PortableGameStage =
+  | 'AUCTION_INTRO'
+  | 'AUCTION_ACTIVE'
+  | 'AUCTION_PAUSED'
+  | 'AUCTION_SET_TRANSITION'
+  | 'AUCTION_COMPLETED'
+  | 'SQUADS_FINALISED'
+  | 'TOURNAMENT_SETUP'
+  | 'TOURNAMENT_ACTIVE'
+  | 'MATCH_PREP'
+  | 'MATCH_TOSS'
+  | 'MATCH_READY'
+  | 'LIVE_MATCH'
+  | 'TOURNAMENT_COMPLETED';
+
+export type PortableSaveRestoreMode = 'NEW_GAME' | 'REPLACE_EXISTING';
+
+export interface PortableSaveMetadata {
+  format: 'ipl-franchise-portable-save';
+  schemaVersion: number;
+  appVersion: string;
+  catalogVersion: string;
+  saveId: string;
+  gameName: string;
+  originalAuctionId: string | null;
+  originalSeasonId: string | null;
+  activeFixtureId: string | null;
+  activeRouteHint: string | null;
+  savedAt: string;
+  stage: PortableGameStage;
+  stageLabel: string;
+  currentAuctionSet: string | null;
+  currentAuctionLot: number | null;
+  currentMatchNumber: number | null;
+  checksumSha256: string;
+}
+
+export interface PortableSavePlayerCatalogSnapshot {
+  catalogVersion: string;
+  totalPlayers: number;
+  totalSets: number;
+  setOrder: AuctionSet[];
+  playerIds: string[];
+}
+
+export interface PortableSaveDerivedStats {
+  standings: StandingsRow[];
+  orangeCap: TournamentLeaderEntry[];
+  purpleCap: TournamentLeaderEntry[];
+  mostSixes: TournamentLeaderEntry[];
+  mvpLeaders: Array<TournamentLeaderEntry & { mvpPoints: number }>;
+  completedFixturesCount: number;
+  totalFixturesCount: number;
+}
+
+export interface PortableGameSaveFile {
+  metadata: PortableSaveMetadata;
+  playerCatalog: PortableSavePlayerCatalogSnapshot;
+  auction: AuctionState | null;
+  season: SeasonSnapshot | null;
+  derivedStats: PortableSaveDerivedStats | null;
+}
+
+export interface PortableSavePreview {
+  valid: boolean;
+  migratedFromVersion: number | null;
+  migrationNotes: string[];
+  checksumVerified: boolean | null;
+  gameName: string;
+  savedAt: string;
+  saveId: string;
+  originalAuctionId: string | null;
+  originalSeasonId: string | null;
+  activeFixtureId: string | null;
+  stage: PortableGameStage;
+  stageLabel: string;
+  hasAuction: boolean;
+  hasSeason: boolean;
+  hasActiveMatch: boolean;
+  auctionSummary: {
+    auctionName: string;
+    phase: AuctionLifecyclePhase;
+    lotNumber: number;
+    totalLots: number;
+    currentSet: string | null;
+    userFranchise: FranchiseCode;
+  } | null;
+  seasonSummary: {
+    tournamentName: string;
+    tournamentStage: TournamentStage;
+    completedMatches: number;
+    totalMatches: number;
+    userFranchise: FranchiseCode;
+    champion: FranchiseCode | null;
+  } | null;
+  liveMatchSummary: {
+    fixtureId: string;
+    matchNumber: number;
+    title: string;
+    phase: string;
+    scoreLine: string;
+    pendingDecisionType: string | null;
+  } | null;
+  existingConflict: {
+    auctionExists: boolean;
+    existingAuctionName: string | null;
+    seasonExists: boolean;
+    existingSeasonName: string | null;
+  };
+}
+
+export interface PortableSaveSessionHistoryEntry {
+  saveId: string;
+  filename: string;
+  gameName: string;
+  savedAt: string;
+  stageLabel: string;
+  auctionId: string | null;
+  seasonId: string | null;
+  activeFixtureId: string | null;
+  snapshot: PortableGameSaveFile;
+}
+

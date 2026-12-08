@@ -12,6 +12,7 @@ import { FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { IPL_VENUES, VENUE_BY_ID } from '../../data/venues.ts';
 import type { SeasonSnapshot, TossDecision, TournamentFixture } from '../../shared/types.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface TossSimulatorViewProps {
   season: SeasonSnapshot;
@@ -22,6 +23,8 @@ interface TossSimulatorViewProps {
   onEditPlayingXI: () => Promise<void>;
   onProceedToMatchReady: () => void;
   onBackToDashboard: () => void;
+  onSaveGame?: () => void | Promise<void>;
+  savingPortable?: boolean;
 }
 
 export function TossSimulatorView({
@@ -32,7 +35,9 @@ export function TossSimulatorView({
   onSubmitTossDecision,
   onEditPlayingXI,
   onProceedToMatchReady,
-  onBackToDashboard
+  onBackToDashboard,
+  onSaveGame,
+  savingPortable = false
 }: TossSimulatorViewProps) {
   const prep = fixture.preparation;
   const homeTeam = season.franchises[fixture.homeFranchise];
@@ -81,6 +86,9 @@ export function TossSimulatorView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onSaveGame && (
+            <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+          )}
           <button
             type="button"
             disabled={busy}

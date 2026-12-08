@@ -6,6 +6,7 @@ import {
 } from '../../engine/tournamentStatsEngine.ts';
 import type { SeasonSnapshot, TournamentFixture } from '../../shared/types.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface StandingsAndPlayoffsViewProps {
   season: SeasonSnapshot;
@@ -15,6 +16,8 @@ interface StandingsAndPlayoffsViewProps {
   onOpenLiveMatch: (fixtureId: string) => void;
   onDeleteMatch?: (fixtureId: string) => Promise<void>;
   onBackToDashboard: () => void;
+  onSaveGame?: () => void | Promise<void>;
+  savingPortable?: boolean;
 }
 
 type LeaderTab = 'ORANGE' | 'PURPLE' | 'SIXES' | 'MVP';
@@ -26,7 +29,9 @@ export function StandingsAndPlayoffsView({
   onSimulateMatch,
   onOpenLiveMatch,
   onDeleteMatch,
-  onBackToDashboard
+  onBackToDashboard,
+  onSaveGame,
+  savingPortable = false
 }: StandingsAndPlayoffsViewProps) {
   const [leaderTab, setLeaderTab] = useState<LeaderTab>('ORANGE');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -68,14 +73,19 @@ export function StandingsAndPlayoffsView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onBackToDashboard}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B111E] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10 shrink-0 cursor-pointer"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Tournament Dashboard
-        </button>
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {onSaveGame && (
+            <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+          )}
+          <button
+            type="button"
+            onClick={onBackToDashboard}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B111E] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10 shrink-0 cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Tournament Dashboard
+          </button>
+        </div>
       </header>
 
       {/* Champion Celebration Banner */}

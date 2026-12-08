@@ -23,7 +23,7 @@ export function getDefaultAuctionConfig(
     userFranchise,
     startingPurseLakhs: 12000, // ₹120.00 Cr
     maxSquadSize: 25,
-    minSquadSize: 18,
+    minSquadSize: 24,
     maxOverseas: 8,
     poolPreset: 'FULL',
     speed: 'STANDARD',

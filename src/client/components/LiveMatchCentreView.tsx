@@ -33,6 +33,7 @@ import type {
   TournamentPlayerRecord
 } from '../../shared/types.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface LiveMatchCentreViewProps {
   season: SeasonSnapshot;
@@ -55,6 +56,8 @@ interface LiveMatchCentreViewProps {
   onDeleteMatch?: (fixtureId: string) => Promise<void>;
   onBackToFixtures: () => void;
   onOpenStandings: () => void;
+  onSaveGame?: () => void | Promise<void>;
+  savingPortable?: boolean;
 }
 
 type MatchTab = 'COMMENTARY' | 'SCORECARD' | 'CONDITIONS';
@@ -263,7 +266,9 @@ export function LiveMatchCentreView({
   onFinishWithAI,
   onDeleteMatch,
   onBackToFixtures,
-  onOpenStandings
+  onOpenStandings,
+  onSaveGame,
+  savingPortable = false
 }: LiveMatchCentreViewProps) {
   const [tab, setTab] = useState<MatchTab>('COMMENTARY');
   const [selectedImpactSubId, setSelectedImpactSubId] = useState('');
@@ -411,6 +416,9 @@ export function LiveMatchCentreView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onSaveGame && (
+            <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+          )}
           {onDeleteMatch && (
             confirmDeleteMatch ? (
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-xs">

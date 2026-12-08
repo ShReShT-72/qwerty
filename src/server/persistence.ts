@@ -3,21 +3,55 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
   AuctionState,
+  FranchiseCode,
   SavedAuctionMeta,
   SavedSeasonMeta,
   SeasonSnapshot
 } from '../shared/types.ts';
+import { FRANCHISES } from '../data/franchises.ts';
 import { getCountdownSecondsForSpeed } from '../engine/rules.ts';
 
-const AUCTIONS_DIR = path.resolve(process.cwd(), '.data', 'auctions');
-const SEASONS_DIR = path.resolve(process.cwd(), '.data', 'seasons');
+export type PersistenceBackend = 'disk' | 'firestore';
+
+export function getPersistenceBackend(): PersistenceBackend {
+  const raw = (process.env.PERSISTENCE_BACKEND ?? 'disk').trim().toLowerCase();
+  if (raw === '' || raw === 'disk') return 'disk';
+  if (raw === 'firestore') return 'firestore';
+  throw new Error(
+    `Unsupported PERSISTENCE_BACKEND "${process.env.PERSISTENCE_BACKEND}". Expected "disk" or "firestore".`
+  );
+}
+
+export function assertActivePersistenceBackend(): void {
+  const backend = getPersistenceBackend();
+  if (backend === 'firestore') {
+    throw new Error(
+      'Durable Firestore persistence is selected (PERSISTENCE_BACKEND=firestore), but Firestore database/IAM access is not provisioned on this deployment. Refusing to fall back silently to ephemeral container disk storage.'
+    );
+  }
+}
+
+function getBaseDataDir(): string {
+  return process.env.IPL_DATA_DIR
+    ? path.resolve(process.env.IPL_DATA_DIR)
+    : path.resolve(process.cwd(), '.data');
+}
+
+function getAuctionsDir(): string {
+  return path.join(getBaseDataDir(), 'auctions');
+}
+
+function getSeasonsDir(): string {
+  return path.join(getBaseDataDir(), 'seasons');
+}
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function resolveSafePath(dir: string, id: string, label: string): string {
+function resolveSafePath(dir: string, id: string, label: string, ext = '.json'): string {
   if (!UUID_REGEX.test(id)) {
     throw new Error(`Invalid ${label} identifier format.`);
   }
-  const candidate = path.resolve(dir, `${id}.json`);
+  const candidate = path.resolve(dir, `${id}${ext}`);
   if (!candidate.startsWith(dir + path.sep)) {
     throw new Error('Resolved path escapes storage directory.');
   }
@@ -39,20 +73,117 @@ function normalizeLoadedAuction(raw: AuctionState): AuctionState {
   if (typeof raw.maxCountdownSeconds !== 'number' || raw.maxCountdownSeconds <= 0) {
     raw.maxCountdownSeconds = getCountdownSecondsForSpeed(raw.config.speed);
   }
+  if (raw.setTransition === undefined) {
+    raw.setTransition = null;
+  }
   return raw;
 }
 
+export function validateImportedAuctionPayload(
+  payload: unknown,
+  options?: { clone?: boolean }
+): AuctionState {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Invalid backup payload: expected JSON object.');
+  }
+  const record = payload as Record<string, unknown>;
+  const candidateRaw =
+    record.kind === 'AUCTION' && record.auction && typeof record.auction === 'object'
+      ? (record.auction as Record<string, unknown>)
+      : record;
+
+  if (typeof candidateRaw.id !== 'string' || !UUID_REGEX.test(candidateRaw.id)) {
+    throw new Error('Invalid auction backup: missing or malformed auction UUID.');
+  }
+  if (!candidateRaw.config || typeof candidateRaw.config !== 'object') {
+    throw new Error('Invalid auction backup: missing auction config.');
+  }
+  if (!Array.isArray(candidateRaw.queuePlayerIds) || !Array.isArray(candidateRaw.soldPlayers) || !Array.isArray(candidateRaw.unsoldPlayerIds)) {
+    throw new Error('Invalid auction backup: missing player queue or sale records.');
+  }
+  if (typeof candidateRaw.lotNumber !== 'number' || !Number.isFinite(candidateRaw.lotNumber)) {
+    throw new Error('Invalid auction backup: missing valid lotNumber.');
+  }
+  if (typeof candidateRaw.phase !== 'string') {
+    throw new Error('Invalid auction backup: missing auction phase.');
+  }
+  const franchises = candidateRaw.franchises as Record<string, unknown> | undefined;
+  if (!franchises || typeof franchises !== 'object') {
+    throw new Error('Invalid auction backup: missing franchises map.');
+  }
+  for (const f of FRANCHISES) {
+    const entry = franchises[f.code as FranchiseCode] as Record<string, unknown> | undefined;
+    if (!entry || !Array.isArray(entry.squad) || typeof entry.purseRemainingLakhs !== 'number') {
+      throw new Error(`Invalid auction backup: incomplete franchise data for ${f.code}.`);
+    }
+  }
+
+  const target = options?.clone === false ? candidateRaw : structuredClone(candidateRaw);
+  return normalizeLoadedAuction(target as unknown as AuctionState);
+}
+
+export function validateImportedSeasonPayload(
+  payload: unknown,
+  options?: { clone?: boolean }
+): SeasonSnapshot {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Invalid backup payload: expected JSON object.');
+  }
+  const record = payload as Record<string, unknown>;
+  const candidateRaw =
+    record.kind === 'SEASON' && record.season && typeof record.season === 'object'
+      ? (record.season as Record<string, unknown>)
+      : record;
+
+  if (typeof candidateRaw.id !== 'string' || !UUID_REGEX.test(candidateRaw.id)) {
+    throw new Error('Invalid season backup: missing or malformed season UUID.');
+  }
+  if (typeof candidateRaw.sourceAuctionId !== 'string' || !UUID_REGEX.test(candidateRaw.sourceAuctionId)) {
+    throw new Error('Invalid season backup: missing or malformed sourceAuctionId.');
+  }
+  if (!candidateRaw.tournamentConfig || typeof candidateRaw.tournamentConfig !== 'object') {
+    throw new Error('Invalid season backup: missing tournamentConfig.');
+  }
+  if (!Array.isArray(candidateRaw.fixtures)) {
+    throw new Error('Invalid season backup: missing fixtures list.');
+  }
+  if (typeof candidateRaw.status !== 'string' || typeof candidateRaw.userFranchise !== 'string') {
+    throw new Error('Invalid season backup: missing season status or userFranchise.');
+  }
+  const franchises = candidateRaw.franchises as Record<string, unknown> | undefined;
+  if (!franchises || typeof franchises !== 'object') {
+    throw new Error('Invalid season backup: missing franchises map.');
+  }
+  for (const f of FRANCHISES) {
+    const entry = franchises[f.code as FranchiseCode] as Record<string, unknown> | undefined;
+    if (!entry || !Array.isArray(entry.squad) || typeof entry.purseRemainingLakhs !== 'number') {
+      throw new Error(`Invalid season backup: incomplete franchise data for ${f.code}.`);
+    }
+  }
+
+  const target = options?.clone === false ? candidateRaw : structuredClone(candidateRaw);
+  return normalizeLoadedSeason(target as unknown as SeasonSnapshot);
+}
+
 export async function saveAuctionToDisk(state: AuctionState): Promise<void> {
-  await ensureDir(AUCTIONS_DIR);
-  const targetPath = resolveSafePath(AUCTIONS_DIR, state.id, 'auction');
+  assertActivePersistenceBackend();
+  const dir = getAuctionsDir();
+  await ensureDir(dir);
+  const targetPath = resolveSafePath(dir, state.id, 'auction');
   const tempPath = `${targetPath}.${Date.now()}.${crypto.randomUUID().slice(0, 8)}.tmp`;
-  await fs.writeFile(tempPath, JSON.stringify(state, null, 2), 'utf8');
-  await fs.rename(tempPath, targetPath);
+  try {
+    await fs.writeFile(tempPath, JSON.stringify(state, null, 2), 'utf8');
+    await fs.rename(tempPath, targetPath);
+  } catch (err) {
+    await fs.unlink(tempPath).catch(() => {});
+    throw err;
+  }
 }
 
 export async function loadAuctionFromDisk(auctionId: string): Promise<AuctionState | null> {
+  assertActivePersistenceBackend();
   try {
-    const targetPath = resolveSafePath(AUCTIONS_DIR, auctionId, 'auction');
+    const targetPath = resolveSafePath(getAuctionsDir(), auctionId, 'auction');
     const raw = await fs.readFile(targetPath, 'utf8');
     return normalizeLoadedAuction(JSON.parse(raw) as AuctionState);
   } catch (err: unknown) {
@@ -64,8 +195,9 @@ export async function loadAuctionFromDisk(auctionId: string): Promise<AuctionSta
 }
 
 export async function deleteAuctionFromDisk(auctionId: string): Promise<boolean> {
+  assertActivePersistenceBackend();
   try {
-    const targetPath = resolveSafePath(AUCTIONS_DIR, auctionId, 'auction');
+    const targetPath = resolveSafePath(getAuctionsDir(), auctionId, 'auction');
     await fs.unlink(targetPath);
     return true;
   } catch (err: unknown) {
@@ -77,8 +209,10 @@ export async function deleteAuctionFromDisk(auctionId: string): Promise<boolean>
 }
 
 export async function listSavedAuctions(): Promise<SavedAuctionMeta[]> {
-  await ensureDir(AUCTIONS_DIR);
-  const files = await fs.readdir(AUCTIONS_DIR);
+  assertActivePersistenceBackend();
+  const dir = getAuctionsDir();
+  await ensureDir(dir);
+  const files = await fs.readdir(dir);
   const items: SavedAuctionMeta[] = [];
 
   for (const file of files) {
@@ -102,8 +236,8 @@ export async function listSavedAuctions(): Promise<SavedAuctionMeta[]> {
         updatedAt: state.updatedAt,
         createdAt: state.createdAt
       });
-    } catch {
-      // Skip corrupted save files cleanly
+    } catch (err) {
+      console.error(`[persistence] Skipping unreadable auction file ${file}:`, err);
     }
   }
 
@@ -152,17 +286,71 @@ function normalizeLoadedSeason(raw: SeasonSnapshot): SeasonSnapshot {
   return raw;
 }
 
+function buildSeasonMeta(season: SeasonSnapshot): SavedSeasonMeta {
+  const userTeam = season.franchises[season.userFranchise];
+  const completedFixtures = season.fixtures.filter((f) => f.status === 'COMPLETED').length;
+  return {
+    id: season.id,
+    sourceAuctionId: season.sourceAuctionId,
+    tournamentName: season.tournamentConfig.tournamentName,
+    auctionName: season.auctionSummary.auctionName,
+    userFranchise: season.userFranchise,
+    status: season.status,
+    tournamentStage: season.tournamentStage,
+    totalFixtures: season.fixtures.length,
+    completedFixtures,
+    userSquadCount: userTeam?.squad.length ?? 0,
+    userPurseRemainingLakhs: userTeam?.purseRemainingLakhs ?? 0,
+    updatedAt: season.updatedAt,
+    createdAt: season.createdAt
+  };
+}
+
+interface SeasonMetaSidecar {
+  sourceMtimeMs: number;
+  meta: SavedSeasonMeta;
+}
+
+async function writeSeasonMetaSidecar(
+  dir: string,
+  season: SeasonSnapshot,
+  sourceMtimeMs: number
+): Promise<void> {
+  try {
+    const metaPath = resolveSafePath(dir, season.id, 'season', '.meta.json');
+    const sidecar: SeasonMetaSidecar = {
+      sourceMtimeMs,
+      meta: buildSeasonMeta(season)
+    };
+    const tempMeta = `${metaPath}.${Date.now()}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+    await fs.writeFile(tempMeta, JSON.stringify(sidecar), 'utf8');
+    await fs.rename(tempMeta, metaPath);
+  } catch {
+    // Non-fatal; listSavedSeasons falls back to reading main JSON
+  }
+}
+
 export async function saveSeasonToDisk(season: SeasonSnapshot): Promise<void> {
-  await ensureDir(SEASONS_DIR);
-  const targetPath = resolveSafePath(SEASONS_DIR, season.id, 'season');
-  const tempPath = `${targetPath}.${Date.now()}.tmp`;
-  await fs.writeFile(tempPath, JSON.stringify(season, null, 2), 'utf8');
-  await fs.rename(tempPath, targetPath);
+  assertActivePersistenceBackend();
+  const dir = getSeasonsDir();
+  await ensureDir(dir);
+  const targetPath = resolveSafePath(dir, season.id, 'season');
+  const tempPath = `${targetPath}.${Date.now()}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+  try {
+    await fs.writeFile(tempPath, JSON.stringify(season), 'utf8');
+    await fs.rename(tempPath, targetPath);
+    const stat = await fs.stat(targetPath);
+    await writeSeasonMetaSidecar(dir, season, stat.mtimeMs);
+  } catch (err) {
+    await fs.unlink(tempPath).catch(() => {});
+    throw err;
+  }
 }
 
 export async function loadSeasonFromDisk(seasonId: string): Promise<SeasonSnapshot | null> {
+  assertActivePersistenceBackend();
   try {
-    const targetPath = resolveSafePath(SEASONS_DIR, seasonId, 'season');
+    const targetPath = resolveSafePath(getSeasonsDir(), seasonId, 'season');
     const raw = await fs.readFile(targetPath, 'utf8');
     return normalizeLoadedSeason(JSON.parse(raw) as SeasonSnapshot);
   } catch (err: unknown) {
@@ -174,8 +362,12 @@ export async function loadSeasonFromDisk(seasonId: string): Promise<SeasonSnapsh
 }
 
 export async function deleteSeasonFromDisk(seasonId: string): Promise<boolean> {
+  assertActivePersistenceBackend();
+  const dir = getSeasonsDir();
+  const metaPath = resolveSafePath(dir, seasonId, 'season', '.meta.json');
+  await fs.unlink(metaPath).catch(() => {});
   try {
-    const targetPath = resolveSafePath(SEASONS_DIR, seasonId, 'season');
+    const targetPath = resolveSafePath(dir, seasonId, 'season');
     await fs.unlink(targetPath);
     return true;
   } catch (err: unknown) {
@@ -187,36 +379,43 @@ export async function deleteSeasonFromDisk(seasonId: string): Promise<boolean> {
 }
 
 export async function listSavedSeasons(): Promise<SavedSeasonMeta[]> {
-  await ensureDir(SEASONS_DIR);
-  const files = await fs.readdir(SEASONS_DIR);
+  assertActivePersistenceBackend();
+  const dir = getSeasonsDir();
+  await ensureDir(dir);
+  const files = await fs.readdir(dir);
   const items: SavedSeasonMeta[] = [];
 
   for (const file of files) {
-    if (!file.endsWith('.json')) continue;
+    if (!file.endsWith('.json') || file.endsWith('.meta.json')) continue;
     const id = file.slice(0, -5);
     if (!UUID_REGEX.test(id)) continue;
     try {
+      const targetPath = resolveSafePath(dir, id, 'season');
+      const metaPath = resolveSafePath(dir, id, 'season', '.meta.json');
+      const stat = await fs.stat(targetPath);
+
+      try {
+        const rawSidecar = await fs.readFile(metaPath, 'utf8');
+        const sidecar = JSON.parse(rawSidecar) as SeasonMetaSidecar;
+        if (
+          sidecar &&
+          typeof sidecar.sourceMtimeMs === 'number' &&
+          Math.abs(sidecar.sourceMtimeMs - stat.mtimeMs) < 1 &&
+          sidecar.meta?.id === id
+        ) {
+          items.push(sidecar.meta);
+          continue;
+        }
+      } catch {
+        // Sidecar missing or stale — fall back cleanly to parsing the season snapshot
+      }
+
       const season = await loadSeasonFromDisk(id);
       if (!season) continue;
-      const userTeam = season.franchises[season.userFranchise];
-      const completedFixtures = season.fixtures.filter((f) => f.status === 'COMPLETED').length;
-      items.push({
-        id: season.id,
-        sourceAuctionId: season.sourceAuctionId,
-        tournamentName: season.tournamentConfig.tournamentName,
-        auctionName: season.auctionSummary.auctionName,
-        userFranchise: season.userFranchise,
-        status: season.status,
-        tournamentStage: season.tournamentStage,
-        totalFixtures: season.fixtures.length,
-        completedFixtures,
-        userSquadCount: userTeam?.squad.length ?? 0,
-        userPurseRemainingLakhs: userTeam?.purseRemainingLakhs ?? 0,
-        updatedAt: season.updatedAt,
-        createdAt: season.createdAt
-      });
-    } catch {
-      // Skip corrupted season files cleanly
+      await writeSeasonMetaSidecar(dir, season, stat.mtimeMs);
+      items.push(buildSeasonMeta(season));
+    } catch (err) {
+      console.error(`[persistence] Skipping unreadable season file ${file}:`, err);
     }
   }
 
@@ -225,10 +424,12 @@ export async function listSavedSeasons(): Promise<SavedSeasonMeta[]> {
 }
 
 export async function findSeasonByAuctionId(auctionId: string): Promise<SeasonSnapshot | null> {
-  await ensureDir(SEASONS_DIR);
-  const files = await fs.readdir(SEASONS_DIR);
+  assertActivePersistenceBackend();
+  const dir = getSeasonsDir();
+  await ensureDir(dir);
+  const files = await fs.readdir(dir);
   for (const file of files) {
-    if (!file.endsWith('.json')) continue;
+    if (!file.endsWith('.json') || file.endsWith('.meta.json')) continue;
     const id = file.slice(0, -5);
     if (!UUID_REGEX.test(id)) continue;
     try {
@@ -236,8 +437,8 @@ export async function findSeasonByAuctionId(auctionId: string): Promise<SeasonSn
       if (season && season.sourceAuctionId === auctionId) {
         return season;
       }
-    } catch {
-      // Ignore unreadable file
+    } catch (err) {
+      console.error(`[persistence] Error inspecting season file ${file}:`, err);
     }
   }
   return null;

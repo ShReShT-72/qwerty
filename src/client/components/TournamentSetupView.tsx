@@ -11,6 +11,7 @@ import type {
 import { FRANCHISES } from '../../data/franchises.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface TournamentSetupViewProps {
   season: SeasonSnapshot | null;
@@ -23,6 +24,8 @@ interface TournamentSetupViewProps {
   onBackToSquadReview: () => void;
   onStartNewAuction: () => void;
   busy: boolean;
+  onSaveGame?: () => void | Promise<void>;
+  savingPortable?: boolean;
 }
 
 export function TournamentSetupView({
@@ -35,7 +38,9 @@ export function TournamentSetupView({
   onOpenFixtures,
   onBackToSquadReview,
   onStartNewAuction,
-  busy
+  busy,
+  onSaveGame,
+  savingPortable = false
 }: TournamentSetupViewProps) {
   const [draft, setDraft] = useState<TournamentSetupConfig | null>(() =>
     season ? { ...season.tournamentConfig } : null
@@ -146,6 +151,9 @@ export function TournamentSetupView({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {onSaveGame && (
+            <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+          )}
           <button
             type="button"
             onClick={onBackToSquadReview}

@@ -12,7 +12,7 @@ export function analyzeSquad(
   config?: AuctionConfig
 ): SquadAnalysis {
   const maxOverseas = config?.maxOverseas ?? 8;
-  const minSquad = config?.minSquadSize ?? 18;
+  const minSquad = config?.minSquadSize ?? 24;
   const targets = FRANCHISE_BY_CODE[franchiseCode].strategy.targetRoleQuotas;
 
   let indianCount = 0;

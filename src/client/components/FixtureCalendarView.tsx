@@ -4,6 +4,7 @@ import { FRANCHISES, FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { IPL_VENUES, VENUE_BY_ID } from '../../data/venues.ts';
 import type { FranchiseCode, MatchStatus, SeasonSnapshot, TournamentFixture } from '../../shared/types.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface FixtureCalendarViewProps {
   season: SeasonSnapshot;
@@ -16,6 +17,8 @@ interface FixtureCalendarViewProps {
   onSimulateMatch: (fixtureId: string) => Promise<void>;
   onOpenLiveMatch: (fixtureId: string) => void;
   onDeleteMatch?: (fixtureId: string) => Promise<void>;
+  onSaveGame?: () => void | Promise<void>;
+  savingPortable?: boolean;
 }
 
 type StatusFilter = 'ALL' | 'UPCOMING' | 'IN_PROGRESS' | 'COMPLETED';
@@ -68,7 +71,9 @@ export function FixtureCalendarView({
   onPlayMatch,
   onSimulateMatch,
   onOpenLiveMatch,
-  onDeleteMatch
+  onDeleteMatch,
+  onSaveGame,
+  savingPortable = false
 }: FixtureCalendarViewProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [franchiseFilter, setFranchiseFilter] = useState<FranchiseCode | 'ALL'>(
@@ -210,6 +215,9 @@ export function FixtureCalendarView({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {onSaveGame && (
+            <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+          )}
           <button
             type="button"
             onClick={onBackToDashboard}

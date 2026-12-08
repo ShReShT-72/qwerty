@@ -33,6 +33,7 @@ import type {
   TournamentPlayerRecord
 } from '../../shared/types.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface PlayingXISelectionViewProps {
   season: SeasonSnapshot;
@@ -45,6 +46,8 @@ interface PlayingXISelectionViewProps {
   onAutoSuggest: () => Promise<void>;
   onBackToCalendar: () => void;
   onProceedToToss: () => void;
+  onSaveGame?: () => void | Promise<void>;
+  savingPortable?: boolean;
 }
 
 type RoleFilter =
@@ -177,7 +180,9 @@ export function PlayingXISelectionView({
   onReusePrevious,
   onAutoSuggest,
   onBackToCalendar,
-  onProceedToToss
+  onProceedToToss,
+  onSaveGame,
+  savingPortable = false
 }: PlayingXISelectionViewProps) {
   const prep = fixture.preparation;
   const activeControlledCode =
@@ -319,6 +324,9 @@ export function PlayingXISelectionView({
             >
               Back to Fixtures
             </button>
+            {onSaveGame && (
+              <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+            )}
           </div>
         </div>
       </div>
@@ -526,6 +534,9 @@ export function PlayingXISelectionView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onSaveGame && (
+            <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+          )}
           <button
             type="button"
             onClick={onBackToCalendar}

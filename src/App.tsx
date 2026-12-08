@@ -5,6 +5,9 @@ import type {
   AuctionState,
   ControlSettings,
   FranchiseCode,
+  PortableGameSaveFile,
+  PortableSaveRestoreMode,
+  PortableSaveSessionHistoryEntry,
   SavedAuctionMeta,
   SavedSeasonMeta,
   SeasonSnapshot,
@@ -12,7 +15,17 @@ import type {
   TossDecision,
   TournamentSetupConfig
 } from './shared/types.ts';
-import { api } from './client/api.ts';
+import { ApiError, api } from './client/api.ts';
+import {
+  createNavigationPauseCoordinator,
+  isAuctionPausablePhase
+} from './client/auctionNavigationPause.ts';
+import {
+  addSessionSaveHistoryEntry,
+  computeGameStateFingerprint,
+  mapPortableRouteString,
+  triggerPortableSaveFileDownload
+} from './client/portableSaveClient.ts';
 import { AuctionRoomView } from './client/components/AuctionRoomView.tsx';
 import { FixtureCalendarView } from './client/components/FixtureCalendarView.tsx';
 import { HomeView } from './client/components/HomeView.tsx';
@@ -20,6 +33,12 @@ import { LiveMatchCentreView } from './client/components/LiveMatchCentreView.tsx
 import { MatchControlModal } from './client/components/MatchControlModal.tsx';
 import { MatchReadyView } from './client/components/MatchReadyView.tsx';
 import { MyFranchiseView } from './client/components/MyFranchiseView.tsx';
+import {
+  NewGameModal,
+  RestoreGameModal,
+  SaveGameButton,
+  SaveHistoryModal
+} from './client/components/PortableSaveModals.tsx';
 import { PlayerDatabaseView } from './client/components/PlayerDatabaseView.tsx';
 import { AuctionPlayerPoolView } from './client/components/AuctionPlayerPoolView.tsx';
 import { PlayingXISelectionView } from './client/components/PlayingXISelectionView.tsx';
@@ -63,6 +82,24 @@ function writeStoredSession(pointer: StoredSessionPointer): void {
   }
 }
 
+async function fetchWithTransientRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (err instanceof ApiError && (err.status === 404 || err.status === 400)) {
+        throw err;
+      }
+      if (i < attempts - 1) {
+        await new Promise((r) => setTimeout(r, 250 * (i + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 export default function App() {
   const [route, setRoute] = useState<AppRoute>('HOME');
   const [savedAuctions, setSavedAuctions] = useState<SavedAuctionMeta[]>([]);
@@ -80,21 +117,65 @@ export default function App() {
   const [queuedImpactPending, setQueuedImpactPending] = useState(false);
   const stepInFlightRef = useRef(false);
   const queuedImpactRequestRef = useRef<{ seasonId: string; fixtureId: string } | null>(null);
+  const preservedAuctionIdRef = useRef<string | null>(null);
+  const preservedSeasonIdRef = useRef<string | null>(null);
+  const [recoveryAuctionId, setRecoveryAuctionId] = useState<string | null>(null);
+  const [recoverySeasonId, setRecoverySeasonId] = useState<string | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [simNotice, setSimNotice] = useState<{ fixtureId: string; summary: string } | null>(null);
   const [hydrated, setHydrated] = useState(false);
+
+  // Portable Save File, Restore & New Game Management state
+  const [savingPortable, setSavingPortable] = useState(false);
+  const [restoringPortable, setRestoringPortable] = useState(false);
+  const [showRestoreModal, setShowRestoreModal] = useState(false);
+  const [showNewGameModal, setShowNewGameModal] = useState(false);
+  const [showSaveHistoryModal, setShowSaveHistoryModal] = useState(false);
+  const [portableSaveNotice, setPortableSaveNotice] = useState<{
+    filename: string;
+    gameName: string;
+    stageLabel: string;
+    savedAt: string;
+  } | null>(null);
+  const [autosaveReminder, setAutosaveReminder] = useState<string | null>(null);
+  const [sessionSaveHistory, setSessionSaveHistory] = useState<PortableSaveSessionHistoryEntry[]>(
+    []
+  );
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [lastSavedFilename, setLastSavedFilename] = useState<string | null>(null);
+  const [lastSavedFingerprint, setLastSavedFingerprint] = useState<string | null>(null);
+
+  const routeRef = useRef<AppRoute>(route);
+  routeRef.current = route;
+  const activeAuctionRef = useRef<AuctionState | null>(activeAuction);
+  activeAuctionRef.current = activeAuction;
+  const pauseCoordinatorRef = useRef(createNavigationPauseCoordinator());
+
+  const applyPausedAuctionIfCurrent = useCallback((pausedState: AuctionState) => {
+    setActiveAuction((curr) => {
+      if (!curr || curr.id !== pausedState.id) return curr;
+      const nextVer = pausedState.stateVersion ?? 0;
+      const currVer = curr.stateVersion ?? 0;
+      if (nextVer > 0 && currVer > 0 && nextVer < currVer) {
+        return curr;
+      }
+      return pausedState;
+    });
+  }, []);
 
   const refreshSavedData = useCallback(async () => {
     setLoadingSaves(true);
     try {
       const [auctionRes, seasonRes] = await Promise.all([
-        api.listSavedAuctions(),
-        api.listSavedSeasons()
+        fetchWithTransientRetry(() => api.listSavedAuctions(), 2),
+        fetchWithTransientRetry(() => api.listSavedSeasons(), 2)
       ]);
       setSavedAuctions(auctionRes.auctions);
       setSavedSeasons(seasonRes.seasons);
+      return { auctions: auctionRes.auctions, seasons: seasonRes.seasons };
     } catch {
       // Non-fatal
+      return null;
     } finally {
       setLoadingSaves(false);
     }
@@ -105,37 +186,98 @@ export default function App() {
     let active = true;
 
     async function hydrate() {
-      await refreshSavedData();
       const ptr = readStoredSession();
       if (!ptr || !active) {
+        await refreshSavedData();
         if (active) setHydrated(true);
         return;
       }
 
-      let restoredAuction: AuctionState | null = null;
-      let restoredSeason: SeasonSnapshot | null = null;
+      if (ptr.auctionId) preservedAuctionIdRef.current = ptr.auctionId;
+      if (ptr.seasonId) preservedSeasonIdRef.current = ptr.seasonId;
 
-      if (ptr.auctionId) {
-        try {
-          const res = await api.getAuction(ptr.auctionId);
-          restoredAuction = res.state;
-        } catch {
-          // Auction may have been deleted
+      const [savedResult, auctionRestore, seasonRestore] = await Promise.all([
+        refreshSavedData(),
+        ptr.auctionId
+          ? fetchWithTransientRetry(() => api.getAuction(ptr.auctionId!), 3)
+              .then((res) => ({ state: res.state, err: null as unknown }))
+              .catch((err) => ({ state: null as AuctionState | null, err }))
+          : Promise.resolve({ state: null as AuctionState | null, err: null as unknown }),
+        ptr.seasonId
+          ? fetchWithTransientRetry(() => api.getSeason(ptr.seasonId!), 3)
+              .then((res) => ({ season: res.season, err: null as unknown }))
+              .catch((err) => ({ season: null as SeasonSnapshot | null, err }))
+          : Promise.resolve({ season: null as SeasonSnapshot | null, err: null as unknown })
+      ]);
+
+      if (!active) return;
+
+      let restoredAuction = auctionRestore.state;
+      let restoredSeason = seasonRestore.season;
+
+      if (ptr.auctionId && !restoredAuction) {
+        if (auctionRestore.err instanceof ApiError && auctionRestore.err.status === 404) {
+          preservedAuctionIdRef.current = null;
+          setRecoveryAuctionId(null);
+        } else {
+          // Transient / server restart / timeout error: NEVER wipe localStorage auctionId
+          setRecoveryAuctionId(ptr.auctionId);
+          setGlobalError(
+            'Unable to load your active auction right now. Your saved auction pointer has been preserved — click Retry Restore or open Saved Games.'
+          );
         }
       }
 
-      if (ptr.seasonId) {
-        try {
-          const res = await api.getSeason(ptr.seasonId);
-          restoredSeason = res.season;
-        } catch {
-          // Season may have been deleted
+      if (ptr.seasonId && !restoredSeason) {
+        const isNotFound = seasonRestore.err instanceof ApiError && seasonRestore.err.status === 404;
+        if (isNotFound) {
+          // If original season ID was missing/404, check if a season exists for the same auction before clearing
+          const matchingByAuction =
+            ptr.auctionId && savedResult?.seasons.find((s) => s.sourceAuctionId === ptr.auctionId);
+          if (matchingByAuction) {
+            try {
+              const fallbackRes = await api.getSeason(matchingByAuction.id);
+              restoredSeason = fallbackRes.season;
+              preservedSeasonIdRef.current = fallbackRes.season.id;
+            } catch {
+              preservedSeasonIdRef.current = null;
+            }
+          } else {
+            preservedSeasonIdRef.current = null;
+          }
+        } else {
+          // Transient / server restart / timeout error: NEVER wipe localStorage seasonId
+          setRecoverySeasonId(ptr.seasonId);
+          setGlobalError(
+            'Unable to load your active tournament season right now. Your saved progress has been preserved — click Retry Restore or open Saved Games.'
+          );
         }
       }
 
       if (!active) return;
 
+      // Ensure an active auction reloaded after a browser refresh enters PAUSED state until user explicitly resumes
+      if (
+        ptr.route === 'AUCTION' &&
+        restoredAuction &&
+        isAuctionPausablePhase(restoredAuction.phase)
+      ) {
+        const pauseOutcome = await pauseCoordinatorRef.current.pauseIfActive(
+          restoredAuction,
+          (id) => api.pauseAuction(id)
+        );
+        if (!active) return;
+        if (pauseOutcome.pausedState) {
+          restoredAuction = pauseOutcome.pausedState;
+        } else if (pauseOutcome.error) {
+          setGlobalError(
+            `Unable to pause the active auction automatically after refresh (${pauseOutcome.error}).`
+          );
+        }
+      }
+
       if (restoredAuction) {
+        preservedAuctionIdRef.current = restoredAuction.id;
         setActiveAuction(restoredAuction);
         if (restoredAuction.phase === 'COMPLETED') {
           try {
@@ -148,6 +290,8 @@ export default function App() {
       }
 
       if (restoredSeason) {
+        preservedSeasonIdRef.current = restoredSeason.id;
+        setRecoverySeasonId(null);
         setActiveSeason(restoredSeason);
       }
 
@@ -194,14 +338,15 @@ export default function App() {
         }
       }
 
-      // Navigate back to stored route if supporting entities exist
+      // Navigate back to stored route if supporting entities exist (or preserve route during transient recovery)
+      const hasPendingSeasonRecovery = Boolean(ptr.seasonId && !restoredSeason && preservedSeasonIdRef.current);
       if (ptr.route === 'AUCTION' && restoredAuction) {
         setRoute(restoredAuction.phase === 'COMPLETED' && restoredSeason ? 'SQUAD_READY' : 'AUCTION');
-      } else if (ptr.route === 'SQUAD_READY' && restoredSeason) {
+      } else if (ptr.route === 'SQUAD_READY' && (restoredSeason || hasPendingSeasonRecovery)) {
         setRoute('SQUAD_READY');
-      } else if (ptr.route === 'STANDINGS' && restoredSeason) {
+      } else if (ptr.route === 'STANDINGS' && (restoredSeason || hasPendingSeasonRecovery)) {
         setRoute('STANDINGS');
-      } else if (ptr.route === 'FIXTURES' && restoredSeason) {
+      } else if (ptr.route === 'FIXTURES' && (restoredSeason || hasPendingSeasonRecovery)) {
         setRoute('FIXTURES');
       } else if (ptr.route === 'TOURNAMENT_SETUP') {
         setRoute('TOURNAMENT_SETUP');
@@ -230,22 +375,79 @@ export default function App() {
     };
   }, [refreshSavedData]);
 
-  // Persist route & active entity IDs on any change
+  // Persist route & active entity IDs on any change without wiping preserved pointers on transient failures
   useEffect(() => {
     if (!hydrated) return;
     writeStoredSession({
       route,
-      auctionId: activeAuction?.id ?? null,
-      seasonId: activeSeason?.id ?? null,
+      auctionId: activeAuction?.id ?? preservedAuctionIdRef.current ?? null,
+      seasonId: activeSeason?.id ?? preservedSeasonIdRef.current ?? null,
       fixtureId: activeFixtureId
     });
   }, [hydrated, route, activeAuction?.id, activeSeason?.id, activeFixtureId]);
 
+  // Trigger keepalive backend pause when unloading, refreshing, or hiding the tab while on an active Live Auction
+  useEffect(() => {
+    const triggerLifecyclePause = (useKeepaliveOnly: boolean) => {
+      if (routeRef.current !== 'AUCTION') return;
+      const current = activeAuctionRef.current;
+      if (!current || !isAuctionPausablePhase(current.phase)) return;
+
+      void (async () => {
+        const outcome = await pauseCoordinatorRef.current.pauseIfActive(current, async (id) => {
+          const res = await fetch(`/api/auctions/${encodeURIComponent(id)}/pause`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'PAUSE' }),
+            keepalive: true
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data?.state) {
+            throw new Error(
+              typeof data?.error === 'string' ? data.error : `Pause failed (${res.status})`
+            );
+          }
+          return data as { state: AuctionState };
+        });
+
+        if (!useKeepaliveOnly) {
+          if (outcome.pausedState) {
+            applyPausedAuctionIfCurrent(outcome.pausedState);
+          } else if (outcome.error) {
+            setGlobalError(
+              `Unable to pause live auction automatically (${outcome.error}). Auction state was not marked as paused.`
+            );
+          }
+        }
+      })();
+    };
+
+    const handlePageHide = () => {
+      triggerLifecyclePause(true);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        triggerLifecyclePause(false);
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [applyPausedAuctionIfCurrent]);
+
   const handleStartAuction = async (config: AuctionConfig) => {
     setCreating(true);
     setGlobalError(null);
+    setRecoverySeasonId(null);
     try {
       const res = await api.createAuction(config);
+      preservedAuctionIdRef.current = res.state.id;
+      preservedSeasonIdRef.current = null;
       setActiveAuction(res.state);
       setActiveResults(null);
       setActiveSeason(null);
@@ -260,12 +462,15 @@ export default function App() {
 
   const handleOpenSquadReadyFromAuctionId = async (auctionId: string) => {
     setGlobalError(null);
+    setRecoverySeasonId(null);
     setBusySeason(true);
     try {
       const [auctionRes, seasonRes] = await Promise.all([
         api.getAuction(auctionId),
         api.createSeasonFromAuction(auctionId)
       ]);
+      preservedAuctionIdRef.current = auctionRes.state.id;
+      preservedSeasonIdRef.current = seasonRes.season.id;
       setActiveAuction(auctionRes.state);
       setActiveSeason(seasonRes.season);
       const rep = await api.getResults(auctionId);
@@ -282,11 +487,20 @@ export default function App() {
   const handleResumeAuction = async (id: string) => {
     setGlobalError(null);
     try {
-      const res = await api.getAuction(id);
+      await pauseCoordinatorRef.current.waitForPendingPause(id);
+      const res = await fetchWithTransientRetry(() => api.getAuction(id), 2);
+      preservedAuctionIdRef.current = res.state.id;
+      setRecoveryAuctionId(null);
       setActiveAuction(res.state);
       if (res.state.phase === 'COMPLETED') {
         await handleOpenSquadReadyFromAuctionId(id);
       } else {
+        if (activeSeason && activeSeason.sourceAuctionId !== res.state.id) {
+          preservedSeasonIdRef.current = null;
+          setActiveSeason(null);
+          setActiveFixtureId(null);
+          setMatchControlFixtureId(null);
+        }
         setActiveResults(null);
         setRoute('AUCTION');
       }
@@ -297,27 +511,43 @@ export default function App() {
 
   const handleOpenSeason = async (seasonId: string, targetRoute: AppRoute = 'TOURNAMENT') => {
     setGlobalError(null);
+    setBusySeason(true);
     try {
-      const res = await api.getSeason(seasonId);
+      const res = await fetchWithTransientRetry(() => api.getSeason(seasonId), 2);
+      preservedSeasonIdRef.current = res.season.id;
+      setRecoverySeasonId(null);
       setActiveSeason(res.season);
       setActiveFixtureId(null);
       setPreviousSelectionAvailable(false);
       // Also attach source auction if present on disk
       try {
         const auc = await api.getAuction(res.season.sourceAuctionId);
+        preservedAuctionIdRef.current = auc.state.id;
         setActiveAuction(auc.state);
       } catch {
         // Season snapshot stands cleanly on its own even if source auction was cleaned up
       }
       setRoute(targetRoute);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 404 && preservedSeasonIdRef.current === seasonId) {
+        preservedSeasonIdRef.current = null;
+        setRecoverySeasonId(null);
+      }
       setGlobalError(err instanceof Error ? err.message : 'Could not load saved season.');
+    } finally {
+      setBusySeason(false);
     }
   };
 
   const handleDeleteSavedAuction = async (id: string) => {
     try {
       await api.deleteAuction(id);
+      if (preservedAuctionIdRef.current === id) {
+        preservedAuctionIdRef.current = null;
+      }
+      if (recoveryAuctionId === id) {
+        setRecoveryAuctionId(null);
+      }
       if (activeAuction?.id === id) {
         setActiveAuction(null);
         setActiveResults(null);
@@ -334,6 +564,12 @@ export default function App() {
   const handleDeleteSavedSeason = async (id: string) => {
     try {
       await api.deleteSeason(id);
+      if (preservedSeasonIdRef.current === id) {
+        preservedSeasonIdRef.current = null;
+      }
+      if (recoverySeasonId === id) {
+        setRecoverySeasonId(null);
+      }
       if (activeSeason?.id === id) {
         setActiveSeason(null);
         setActiveFixtureId(null);
@@ -519,6 +755,9 @@ export default function App() {
         res.fixture.result?.marginText ??
         `${res.fixture.homeFranchise} vs ${res.fixture.awayFranchise} simulated.`;
       setSimNotice({ fixtureId: res.fixture.id, summary });
+      setAutosaveReminder(
+        `Match #${res.fixture.matchNumber} completed — save a portable .iplgame.json backup anytime.`
+      );
       if (openAfterSim) {
         setActiveFixtureId(res.fixture.id);
         setRoute('LIVE_MATCH');
@@ -576,6 +815,9 @@ export default function App() {
       }
 
       if (res.fixture.status === 'COMPLETED') {
+        setAutosaveReminder(
+          `Match #${res.fixture.matchNumber} completed — click SAVE GAME to export your updated progress.`
+        );
         void refreshSavedData();
       }
     } catch (err) {
@@ -653,6 +895,9 @@ export default function App() {
       const res = await api.submitLiveMatchDecision(activeSeason.id, activeFixtureId, payload);
       setActiveSeason(res.season);
       if (res.fixture.status === 'COMPLETED') {
+        setAutosaveReminder(
+          `Match #${res.fixture.matchNumber} completed — click SAVE GAME to export your updated progress.`
+        );
         void refreshSavedData();
       }
     } catch (err) {
@@ -769,6 +1014,24 @@ export default function App() {
     }
   };
 
+  const openActiveAuctionRoom = (auction: AuctionState) => {
+    void (async () => {
+      try {
+        const pendingPaused = await pauseCoordinatorRef.current.waitForPendingPause(auction.id);
+        if (pendingPaused) {
+          applyPausedAuctionIfCurrent(pendingPaused);
+        }
+        const fresh = await fetchWithTransientRetry(() => api.getAuction(auction.id), 2);
+        preservedAuctionIdRef.current = fresh.state.id;
+        setRecoveryAuctionId(null);
+        setActiveAuction(fresh.state);
+      } catch {
+        // Fall back to existing client state if server fetch fails transiently
+      }
+      setRoute('AUCTION');
+    })();
+  };
+
   const handleContinueLatest = () => {
     if (activeSeason) {
       if (activeSeason.fixtures.length > 0) {
@@ -778,11 +1041,15 @@ export default function App() {
       }
       return;
     }
+    if (recoverySeasonId) {
+      void handleOpenSeason(recoverySeasonId, 'TOURNAMENT');
+      return;
+    }
     if (activeAuction) {
       if (activeAuction.phase === 'COMPLETED') {
         void handleOpenSquadReadyFromAuctionId(activeAuction.id);
       } else {
-        setRoute('AUCTION');
+        openActiveAuctionRoom(activeAuction);
       }
       return;
     }
@@ -799,14 +1066,51 @@ export default function App() {
 
   const handleNavigate = (nextRoute: AppRoute) => {
     setGlobalError(null);
-    if (nextRoute === 'HOME' || nextRoute === 'SAVED_GAMES') {
-      void refreshSavedData();
-    }
-    if (nextRoute === 'SETUP' && activeAuction && activeAuction.phase !== 'COMPLETED') {
-      setRoute('AUCTION');
+    const currentRoute = routeRef.current;
+    const currentAuction = activeAuctionRef.current;
+    const targetRoute: AppRoute =
+      nextRoute === 'SETUP' && currentAuction && currentAuction.phase !== 'COMPLETED'
+        ? 'AUCTION'
+        : nextRoute;
+
+    if (targetRoute === 'AUCTION') {
+      if (currentAuction) {
+        openActiveAuctionRoom(currentAuction);
+      } else {
+        setRoute('AUCTION');
+      }
       return;
     }
-    setRoute(nextRoute);
+
+    const leavingActiveAuction =
+      currentRoute === 'AUCTION' &&
+      currentAuction !== null &&
+      isAuctionPausablePhase(currentAuction.phase);
+
+    setRoute(targetRoute);
+
+    if (leavingActiveAuction && currentAuction) {
+      void (async () => {
+        const outcome = await pauseCoordinatorRef.current.pauseIfActive(currentAuction, (id) =>
+          api.pauseAuction(id)
+        );
+        if (outcome.pausedState) {
+          applyPausedAuctionIfCurrent(outcome.pausedState);
+        } else if (outcome.error) {
+          setGlobalError(
+            `Unable to pause live auction on the server (${outcome.error}). Auction state was not marked as paused.`
+          );
+        }
+        if (targetRoute === 'HOME' || targetRoute === 'SAVED_GAMES') {
+          void refreshSavedData();
+        }
+      })();
+      return;
+    }
+
+    if (targetRoute === 'HOME' || targetRoute === 'SAVED_GAMES') {
+      void refreshSavedData();
+    }
   };
 
   const primaryCtaLabel = activeSeason
@@ -822,22 +1126,218 @@ export default function App() {
   const handlePrimaryCta = () => {
     if (activeSeason) {
       if (activeSeason.fixtures.length > 0) {
-        openFixturesView('ALL');
+        setFixtureFranchiseFilter('ALL');
+        handleNavigate('FIXTURES');
       } else {
-        setRoute('TOURNAMENT_SETUP');
+        handleNavigate('TOURNAMENT_SETUP');
       }
     } else if (activeAuction) {
       if (activeAuction.phase === 'COMPLETED') {
         void handleOpenSquadReadyFromAuctionId(activeAuction.id);
       } else {
-        setRoute('AUCTION');
+        openActiveAuctionRoom(activeAuction);
       }
     } else {
-      setRoute('SETUP');
+      handleNavigate('SETUP');
+    }
+  };
+
+  const triggerJsonDownload = (filename: string, payload: unknown) => {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportAuction = async (id: string, name: string) => {
+    setGlobalError(null);
+    try {
+      const data = await api.exportAuction(id);
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'auction';
+      triggerJsonDownload(`ipl-${slug}-auction-backup.json`, data);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Unable to export auction backup.');
+    }
+  };
+
+  const handleExportSeason = async (id: string, name: string) => {
+    setGlobalError(null);
+    try {
+      const data = await api.exportSeason(id);
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'season';
+      triggerJsonDownload(`ipl-${slug}-season-backup.json`, data);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Unable to export season backup.');
+    }
+  };
+
+  const handleImportBackup = async (
+    payload: unknown,
+    overwrite = false
+  ): Promise<{ ok: boolean; conflict?: boolean; message: string }> => {
+    const obj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+    const isSeason =
+      obj?.kind === 'SEASON' ||
+      (obj !== null && 'fixtures' in obj && 'tournamentConfig' in obj && 'sourceAuctionId' in obj);
+    try {
+      if (isSeason) {
+        const res = await api.importSeason(payload, overwrite);
+        await refreshSavedData();
+        return {
+          ok: true,
+          message: `Imported season "${res.season.tournamentConfig.tournamentName}" (${res.season.fixtures.length} fixtures).`
+        };
+      }
+      const res = await api.importAuction(payload, overwrite);
+      await refreshSavedData();
+      return {
+        ok: true,
+        message: `Imported auction "${res.state.config.auctionName}" (Lot ${res.state.lotNumber}/${res.state.queuePlayerIds.length}).`
+      };
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        return { ok: false, conflict: true, message: err.message };
+      }
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : 'Failed to import JSON backup.'
+      };
     }
   };
 
   const completedAuctions = savedAuctions.filter((a) => a.phase === 'COMPLETED');
+  const currentFingerprint = computeGameStateFingerprint(
+    activeAuction,
+    activeSeason,
+    activeFixtureId
+  );
+  const isDirtySinceLastSave = Boolean(
+    (activeAuction || activeSeason) &&
+      lastSavedFingerprint !== null &&
+      currentFingerprint !== lastSavedFingerprint
+  );
+  const canSavePortableGame = Boolean(
+    activeSeason || activeAuction || savedSeasons.length > 0 || savedAuctions.length > 0
+  );
+
+  const handleSavePortableGame = async (overrideIds?: {
+    auctionId?: string;
+    seasonId?: string;
+  }) => {
+    setGlobalError(null);
+    setSavingPortable(true);
+    try {
+      const hasExplicitOverride = Boolean(overrideIds?.auctionId || overrideIds?.seasonId);
+      const targetSeasonId = hasExplicitOverride
+        ? (overrideIds?.seasonId ?? null)
+        : (activeSeason?.id ?? savedSeasons[0]?.id ?? null);
+      const targetAuctionId = hasExplicitOverride
+        ? (overrideIds?.auctionId ?? null)
+        : (activeAuction?.id ?? (!targetSeasonId ? (savedAuctions[0]?.id ?? null) : null));
+      const targetFixtureId = hasExplicitOverride
+        ? (targetSeasonId ? saveFallbackFixtureId(activeSeason, targetSeasonId) : null)
+        : (activeFixtureId ?? saveFallbackFixtureId(activeSeason));
+
+      const { filename, save } = await api.exportPortableSave({
+        auctionId: targetAuctionId,
+        seasonId: targetSeasonId,
+        activeFixtureId: targetFixtureId,
+        activeRouteHint: hasExplicitOverride ? undefined : route
+      });
+
+      const generated = triggerPortableSaveFileDownload(filename, save);
+      if (generated) {
+        setPortableSaveNotice({
+          filename,
+          gameName: save.metadata.gameName,
+          stageLabel: save.metadata.stageLabel,
+          savedAt: save.metadata.savedAt
+        });
+        setAutosaveReminder(null);
+        setLastSavedAt(save.metadata.savedAt);
+        setLastSavedFilename(filename);
+        const exportedCurrentGame =
+          (!hasExplicitOverride ||
+            (targetSeasonId && targetSeasonId === activeSeason?.id) ||
+            (targetAuctionId && targetAuctionId === activeAuction?.id));
+        if (exportedCurrentGame) {
+          setLastSavedFingerprint(currentFingerprint);
+        }
+        setSessionSaveHistory((prev) =>
+          addSessionSaveHistoryEntry(prev, {
+            saveId: save.metadata.saveId,
+            filename,
+            gameName: save.metadata.gameName,
+            savedAt: save.metadata.savedAt,
+            stageLabel: save.metadata.stageLabel,
+            auctionId: save.auction?.id ?? null,
+            seasonId: save.season?.id ?? null,
+            activeFixtureId: save.metadata.activeFixtureId ?? null,
+            snapshot: save
+          })
+        );
+      }
+    } catch (err) {
+      setGlobalError(
+        err instanceof Error ? err.message : 'Failed to generate portable game save file.'
+      );
+    } finally {
+      setSavingPortable(false);
+    }
+  };
+
+  const handleConfirmRestorePortableSave = async (payload: {
+    rawJson: string;
+    savedAt?: string;
+    mode: PortableSaveRestoreMode;
+    confirmReplace: boolean;
+  }) => {
+    setGlobalError(null);
+    setRestoringPortable(true);
+    try {
+      const res = await api.restorePortableSave({
+        rawJson: payload.rawJson,
+        mode: payload.mode,
+        confirmReplace: payload.confirmReplace
+      });
+      preservedAuctionIdRef.current = res.auction?.id ?? null;
+      preservedSeasonIdRef.current = res.season?.id ?? null;
+      setRecoveryAuctionId(null);
+      setRecoverySeasonId(null);
+      setSimNotice(null);
+      setMatchControlFixtureId(null);
+      setActiveResults(null);
+      setActiveAuction(res.auction ?? null);
+      setActiveSeason(res.season ?? null);
+      setActiveFixtureId(res.activeFixtureId ?? null);
+      setPreviousSelectionAvailable(false);
+      setAutosaveReminder(null);
+
+      const restoredFingerprint = computeGameStateFingerprint(
+        res.auction ?? null,
+        res.season ?? null,
+        res.activeFixtureId ?? null
+      );
+      setLastSavedFingerprint(restoredFingerprint);
+      setLastSavedAt(payload.savedAt ?? res.season?.updatedAt ?? res.auction?.updatedAt ?? null);
+
+      setShowRestoreModal(false);
+      setRoute(mapPortableRouteString(res.recommendedRoute));
+      void refreshSavedData();
+    } catch (err) {
+      setGlobalError(
+        err instanceof Error ? err.message : 'Unable to restore portable game save file.'
+      );
+      throw err;
+    } finally {
+      setRestoringPortable(false);
+    }
+  };
   const activeFixture =
     activeSeason && activeFixtureId
       ? activeSeason.fixtures.find((f) => f.id === activeFixtureId) ?? null
@@ -858,15 +1358,36 @@ export default function App() {
 
       {globalError && (
         <div className="mx-auto mt-4 w-full max-w-[1440px] px-4 sm:px-6">
-          <div className="flex items-center justify-between rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200">
             <span>{globalError}</span>
-            <button
-              type="button"
-              onClick={() => setGlobalError(null)}
-              className="font-semibold text-white hover:underline cursor-pointer"
-            >
-              Dismiss
-            </button>
+            <div className="flex items-center gap-3">
+              {recoveryAuctionId && (
+                <button
+                  type="button"
+                  onClick={() => void handleResumeAuction(recoveryAuctionId)}
+                  className="rounded bg-amber-500 px-3 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
+                >
+                  Retry Restore Auction
+                </button>
+              )}
+              {recoverySeasonId && (
+                <button
+                  type="button"
+                  disabled={busySeason}
+                  onClick={() => void handleOpenSeason(recoverySeasonId, route)}
+                  className="rounded bg-amber-500 px-3 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
+                >
+                  {busySeason ? 'Restoring...' : 'Retry Restore'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setGlobalError(null)}
+                className="font-semibold text-white hover:underline cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -900,6 +1421,60 @@ export default function App() {
         </div>
       )}
 
+      {portableSaveNotice && (
+        <div
+          data-testid="portable-save-toast"
+          className="mx-auto mt-4 w-full max-w-[1440px] px-4 sm:px-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-400/45 bg-emerald-500/12 px-4 py-2.5 text-xs text-emerald-100">
+            <span>
+              <strong className="text-emerald-300">Game Saved Successfully:</strong>{' '}
+              <span className="font-mono text-white">{portableSaveNotice.filename}</span> ·{' '}
+              {portableSaveNotice.stageLabel}
+            </span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowSaveHistoryModal(true)}
+                className="font-semibold text-emerald-300 hover:underline cursor-pointer"
+              >
+                Save History ({sessionSaveHistory.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPortableSaveNotice(null)}
+                className="font-semibold text-slate-300 hover:text-white cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {autosaveReminder && !portableSaveNotice && (
+        <div className="mx-auto mt-4 w-full max-w-[1440px] px-4 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/35 bg-amber-500/10 px-4 py-2 text-xs text-amber-100">
+            <span>{autosaveReminder}</span>
+            <div className="flex items-center gap-3">
+              <SaveGameButton
+                onClick={() => void handleSavePortableGame()}
+                busy={savingPortable}
+                variant="compact"
+                label="SAVE GAME"
+              />
+              <button
+                type="button"
+                onClick={() => setAutosaveReminder(null)}
+                className="font-semibold text-slate-300 hover:text-white cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="flex-1">
         {route === 'HOME' && (
           <HomeView
@@ -907,6 +1482,14 @@ export default function App() {
             savedSeasons={savedSeasons}
             loadingSaves={loadingSaves}
             onStartNew={() => setRoute('SETUP')}
+            onOpenNewGameModal={() => setShowNewGameModal(true)}
+            onOpenRestoreModal={() => setShowRestoreModal(true)}
+            onSaveGame={() => handleSavePortableGame()}
+            canSaveGame={canSavePortableGame}
+            savingPortable={savingPortable}
+            isDirtySinceLastSave={isDirtySinceLastSave}
+            lastSavedAt={lastSavedAt}
+            onOpenSaveHistory={() => setShowSaveHistoryModal(true)}
             onContinueLatest={handleContinueLatest}
             onOpenMyFranchise={() => setRoute('MY_FRANCHISE')}
             onOpenTournament={() => setRoute('TOURNAMENT')}
@@ -933,6 +1516,8 @@ export default function App() {
             onViewResults={() => void handleViewResults()}
             onContinueToSquadReview={() => void handleOpenSquadReadyFromAuctionId(activeAuction.id)}
             onDeleteAuction={() => void handleDeleteSavedAuction(activeAuction.id)}
+            onSaveGame={() => handleSavePortableGame({ auctionId: activeAuction.id })}
+            savingPortable={savingPortable}
           />
         )}
 
@@ -946,6 +1531,8 @@ export default function App() {
             }
             onViewDetailedResults={() => void handleViewResults()}
             resolvingCompliance={busySeason}
+            onSaveGame={() => handleSavePortableGame({ seasonId: activeSeason.id })}
+            savingPortable={savingPortable}
           />
         )}
 
@@ -962,66 +1549,115 @@ export default function App() {
           />
         )}
 
-        {route === 'TOURNAMENT' && activeSeason && activeSeason.fixtures.length > 0 && (
-          <TournamentDashboardView
-            season={activeSeason}
-            busy={busySeason}
-            onGenerateSchedule={(forceReset) => handleGenerateSchedule(Boolean(forceReset))}
-            onOpenFixtures={(franchise) => openFixturesView(franchise ?? 'ALL')}
-            onPlayMatch={handlePlayMatchRequest}
-            onSimulateMatch={(fid) => handleSimulateMatch(fid, false)}
-            onOpenLiveMatch={handleOpenLiveMatch}
-            onDeleteMatch={handleDeletePlayedMatch}
-            onOpenStandings={() => setRoute('STANDINGS')}
-            onOpenSetup={() => setRoute('TOURNAMENT_SETUP')}
-            onOpenSquadReview={() => setRoute('SQUAD_READY')}
-          />
-        )}
+        {recoverySeasonId &&
+        !activeSeason &&
+        (route === 'TOURNAMENT' ||
+          route === 'TOURNAMENT_SETUP' ||
+          route === 'FIXTURES' ||
+          route === 'STANDINGS' ||
+          route === 'SQUAD_READY') ? (
+          <div className="mx-auto max-w-2xl px-4 py-14 text-center space-y-5">
+            <p className="text-xs font-semibold tracking-widest text-amber-400">
+              Session Recovery
+            </p>
+            <h1 className="font-display text-3xl font-extrabold text-white">
+              Reconnect to Your Saved Tournament Season
+            </h1>
+            <p className="text-sm text-slate-300">
+              The server was temporarily unreachable while restoring your active season. Your season pointer has been preserved safely.
+            </p>
+            <div className="flex flex-wrap justify-center gap-3 pt-2">
+              <button
+                type="button"
+                disabled={busySeason}
+                onClick={() => void handleOpenSeason(recoverySeasonId, route)}
+                className="rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-6 py-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 disabled:opacity-50 cursor-pointer"
+              >
+                {busySeason ? 'Restoring Season...' : 'Retry Restoring Season'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoute('SAVED_GAMES')}
+                className="rounded-lg border border-white/15 bg-[#0B111E] px-5 py-3 text-xs font-semibold text-white hover:bg-white/10 cursor-pointer"
+              >
+                Browse Saved Games
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {route === 'TOURNAMENT' && activeSeason && activeSeason.fixtures.length > 0 && (
+              <TournamentDashboardView
+                season={activeSeason}
+                busy={busySeason}
+                onGenerateSchedule={(forceReset) => handleGenerateSchedule(Boolean(forceReset))}
+                onOpenFixtures={(franchise) => openFixturesView(franchise ?? 'ALL')}
+                onPlayMatch={handlePlayMatchRequest}
+                onSimulateMatch={(fid) => handleSimulateMatch(fid, false)}
+                onOpenLiveMatch={handleOpenLiveMatch}
+                onDeleteMatch={handleDeletePlayedMatch}
+                onOpenStandings={() => setRoute('STANDINGS')}
+                onOpenSetup={() => setRoute('TOURNAMENT_SETUP')}
+                onOpenSquadReview={() => setRoute('SQUAD_READY')}
+                onSaveGame={() => handleSavePortableGame({ seasonId: activeSeason.id })}
+                savingPortable={savingPortable}
+              />
+            )}
 
-        {((route === 'TOURNAMENT' && (!activeSeason || activeSeason.fixtures.length === 0)) ||
-          route === 'TOURNAMENT_SETUP') && (
-          <TournamentSetupView
-            season={activeSeason}
-            completedAuctions={completedAuctions}
-            onFinalizeFromAuction={handleOpenSquadReadyFromAuctionId}
-            onSaveTournamentSetup={handleSaveTournamentSetup}
-            onGenerateSchedule={(cfg, forceReset) => handleGenerateSchedule(forceReset, cfg)}
-            onOpenDashboard={() => setRoute('TOURNAMENT')}
-            onOpenFixtures={() => openFixturesView('ALL')}
-            onBackToSquadReview={() => setRoute('SQUAD_READY')}
-            onStartNewAuction={() => setRoute('SETUP')}
-            busy={busySeason}
-          />
-        )}
+            {((route === 'TOURNAMENT' && (!activeSeason || activeSeason.fixtures.length === 0)) ||
+              route === 'TOURNAMENT_SETUP') && (
+              <TournamentSetupView
+                season={activeSeason}
+                completedAuctions={completedAuctions}
+                onFinalizeFromAuction={handleOpenSquadReadyFromAuctionId}
+                onSaveTournamentSetup={handleSaveTournamentSetup}
+                onGenerateSchedule={(cfg, forceReset) => handleGenerateSchedule(forceReset, cfg)}
+                onOpenDashboard={() => setRoute('TOURNAMENT')}
+                onOpenFixtures={() => openFixturesView('ALL')}
+                onBackToSquadReview={() => setRoute('SQUAD_READY')}
+                onStartNewAuction={() => setRoute('SETUP')}
+                busy={busySeason}
+                onSaveGame={
+                  activeSeason
+                    ? () => handleSavePortableGame({ seasonId: activeSeason.id })
+                    : undefined
+                }
+                savingPortable={savingPortable}
+              />
+            )}
 
-        {route === 'FIXTURES' && activeSeason && (
-          <FixtureCalendarView
-            season={activeSeason}
-            busy={busySeason}
-            initialFranchiseFilter={fixtureFranchiseFilter}
-            onBackToDashboard={() => setRoute('TOURNAMENT')}
-            onOpenSetup={() => setRoute('TOURNAMENT_SETUP')}
-            onOpenStandings={() => setRoute('STANDINGS')}
-            onPlayMatch={handlePlayMatchRequest}
-            onSimulateMatch={(fid) => handleSimulateMatch(fid, false)}
-            onOpenLiveMatch={handleOpenLiveMatch}
-            onDeleteMatch={handleDeletePlayedMatch}
-          />
-        )}
+            {route === 'FIXTURES' && activeSeason && (
+              <FixtureCalendarView
+                season={activeSeason}
+                busy={busySeason}
+                initialFranchiseFilter={fixtureFranchiseFilter}
+                onBackToDashboard={() => setRoute('TOURNAMENT')}
+                onOpenSetup={() => setRoute('TOURNAMENT_SETUP')}
+                onOpenStandings={() => setRoute('STANDINGS')}
+                onPlayMatch={handlePlayMatchRequest}
+                onSimulateMatch={(fid) => handleSimulateMatch(fid, false)}
+                onOpenLiveMatch={handleOpenLiveMatch}
+                onDeleteMatch={handleDeletePlayedMatch}
+                onSaveGame={() => handleSavePortableGame({ seasonId: activeSeason.id })}
+                savingPortable={savingPortable}
+              />
+            )}
 
-        {route === 'FIXTURES' && !activeSeason && (
-          <TournamentSetupView
-            season={null}
-            completedAuctions={completedAuctions}
-            onFinalizeFromAuction={handleOpenSquadReadyFromAuctionId}
-            onSaveTournamentSetup={handleSaveTournamentSetup}
-            onGenerateSchedule={(cfg, forceReset) => handleGenerateSchedule(forceReset, cfg)}
-            onOpenDashboard={() => setRoute('TOURNAMENT')}
-            onOpenFixtures={() => openFixturesView('ALL')}
-            onBackToSquadReview={() => setRoute('SQUAD_READY')}
-            onStartNewAuction={() => setRoute('SETUP')}
-            busy={busySeason}
-          />
+            {route === 'FIXTURES' && !activeSeason && (
+              <TournamentSetupView
+                season={null}
+                completedAuctions={completedAuctions}
+                onFinalizeFromAuction={handleOpenSquadReadyFromAuctionId}
+                onSaveTournamentSetup={handleSaveTournamentSetup}
+                onGenerateSchedule={(cfg, forceReset) => handleGenerateSchedule(forceReset, cfg)}
+                onOpenDashboard={() => setRoute('TOURNAMENT')}
+                onOpenFixtures={() => openFixturesView('ALL')}
+                onBackToSquadReview={() => setRoute('SQUAD_READY')}
+                onStartNewAuction={() => setRoute('SETUP')}
+                busy={busySeason}
+              />
+            )}
+          </>
         )}
 
         {route === 'MATCH_PREP' && activeSeason && activeFixture && (
@@ -1036,6 +1672,8 @@ export default function App() {
             onAutoSuggest={handleAutoSuggestSelection}
             onBackToCalendar={() => openFixturesView('ALL')}
             onProceedToToss={() => setRoute('MATCH_TOSS')}
+            onSaveGame={() => handleSavePortableGame({ seasonId: activeSeason.id })}
+            savingPortable={savingPortable}
           />
         )}
 
@@ -1049,6 +1687,8 @@ export default function App() {
             onEditPlayingXI={handleEditPlayingXI}
             onProceedToMatchReady={() => setRoute('MATCH_READY')}
             onBackToDashboard={() => setRoute('TOURNAMENT')}
+            onSaveGame={() => handleSavePortableGame({ seasonId: activeSeason.id })}
+            savingPortable={savingPortable}
           />
         )}
 
@@ -1061,6 +1701,8 @@ export default function App() {
             onEditPlayingXI={handleEditPlayingXI}
             onBackToFixtures={() => openFixturesView('ALL')}
             onBackToDashboard={() => setRoute('TOURNAMENT')}
+            onSaveGame={() => handleSavePortableGame({ seasonId: activeSeason.id })}
+            savingPortable={savingPortable}
           />
         )}
 
@@ -1077,6 +1719,8 @@ export default function App() {
             onDeleteMatch={handleDeletePlayedMatch}
             onBackToFixtures={() => openFixturesView('ALL')}
             onOpenStandings={() => setRoute('STANDINGS')}
+            onSaveGame={() => handleSavePortableGame({ seasonId: activeSeason.id })}
+            savingPortable={savingPortable}
           />
         )}
 
@@ -1089,6 +1733,8 @@ export default function App() {
             onOpenLiveMatch={handleOpenLiveMatch}
             onDeleteMatch={handleDeletePlayedMatch}
             onBackToDashboard={() => setRoute('TOURNAMENT')}
+            onSaveGame={() => handleSavePortableGame({ seasonId: activeSeason.id })}
+            savingPortable={savingPortable}
           />
         )}
 
@@ -1099,7 +1745,13 @@ export default function App() {
             busy={busySeason}
             onStartNewAuction={() => setRoute('SETUP')}
             onOpenSavedGames={() => setRoute('SAVED_GAMES')}
-            onResumeAuctionRoom={() => setRoute('AUCTION')}
+            onResumeAuctionRoom={() => {
+              if (activeAuction) {
+                openActiveAuctionRoom(activeAuction);
+              } else {
+                setRoute('AUCTION');
+              }
+            }}
             onOpenSquadReady={() => {
               if (activeSeason) setRoute('SQUAD_READY');
               else if (activeAuction) void handleOpenSquadReadyFromAuctionId(activeAuction.id);
@@ -1128,6 +1780,15 @@ export default function App() {
             onOpenSeason={(id) => void handleOpenSeason(id, 'TOURNAMENT')}
             onDeleteSeason={(id) => void handleDeleteSavedSeason(id)}
             onCreateSeasonFromAuction={(id) => void handleOpenSquadReadyFromAuctionId(id)}
+            onExportAuction={handleExportAuction}
+            onExportSeason={handleExportSeason}
+            onSaveGame={() => handleSavePortableGame()}
+            canSaveActiveGame={canSavePortableGame}
+            savingPortable={savingPortable}
+            onSavePortableEntry={(ids) => handleSavePortableGame(ids)}
+            onOpenRestoreModal={() => setShowRestoreModal(true)}
+            onOpenSaveHistory={() => setShowSaveHistoryModal(true)}
+            onImportBackup={handleImportBackup}
           />
         )}
 
@@ -1146,7 +1807,7 @@ export default function App() {
             auctionState={activeAuction}
             onBack={() => {
               if (activeAuction && activeAuction.phase !== 'COMPLETED') {
-                setRoute('AUCTION');
+                openActiveAuctionRoom(activeAuction);
               } else {
                 setRoute('HOME');
               }
@@ -1167,6 +1828,60 @@ export default function App() {
           onSimulateBothAI={() => handleSimulateMatch(matchControlFixture.id, true)}
         />
       )}
+
+      <RestoreGameModal
+        isOpen={showRestoreModal}
+        busy={restoringPortable}
+        onClose={() => setShowRestoreModal(false)}
+        onPreviewFile={(rawJson) =>
+          api.previewPortableSave(undefined, { rawJson, includeSave: false })
+        }
+        onConfirmRestore={handleConfirmRestorePortableSave}
+      />
+
+      <NewGameModal
+        isOpen={showNewGameModal}
+        savedAuctions={savedAuctions}
+        savedSeasons={savedSeasons}
+        onClose={() => setShowNewGameModal(false)}
+        onStartFresh={() => setRoute('SETUP')}
+        onOpenRestoreModal={() => setShowRestoreModal(true)}
+        onDeleteAuction={handleDeleteSavedAuction}
+        onDeleteSeason={handleDeleteSavedSeason}
+      />
+
+      <SaveHistoryModal
+        isOpen={showSaveHistoryModal}
+        history={sessionSaveHistory}
+        hasActiveGame={canSavePortableGame}
+        isDirtySinceLastSave={isDirtySinceLastSave}
+        lastSavedAt={lastSavedAt}
+        lastSavedFilename={lastSavedFilename}
+        onClose={() => setShowSaveHistoryModal(false)}
+        onTriggerSaveNow={() => handleSavePortableGame()}
+        onRedownloadEntry={(entry) => {
+          triggerPortableSaveFileDownload(entry.filename, entry.snapshot);
+          setPortableSaveNotice({
+            filename: entry.filename,
+            gameName: entry.gameName,
+            stageLabel: entry.stageLabel,
+            savedAt: entry.savedAt
+          });
+        }}
+      />
     </div>
   );
+}
+
+function saveFallbackFixtureId(
+  activeSeason: SeasonSnapshot | null,
+  overrideSeasonId?: string
+): string | null {
+  if (!activeSeason || (overrideSeasonId && overrideSeasonId !== activeSeason.id)) {
+    return null;
+  }
+  const active = activeSeason.fixtures.find(
+    (f) => f.status === 'IN_PROGRESS' || f.preparation !== null
+  );
+  return active?.id ?? null;
 }

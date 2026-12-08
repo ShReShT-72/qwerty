@@ -1,13 +1,35 @@
-import { ArrowRight, BookOpen, Play, RotateCcw, Shield, Trash2, Trophy, Users, X } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  History,
+  Play,
+  RotateCcw,
+  Shield,
+  Trash2,
+  Trophy,
+  Upload,
+  Users,
+  X
+} from 'lucide-react';
 import { useState } from 'react';
 import type { SavedAuctionMeta, SavedSeasonMeta } from '../../shared/types.ts';
 import { formatLakhs } from '../../engine/rules.ts';
+import { formatRelativeSaveTime } from '../portableSaveClient.ts';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface HomeViewProps {
   savedAuctions: SavedAuctionMeta[];
   savedSeasons: SavedSeasonMeta[];
   loadingSaves: boolean;
   onStartNew: () => void;
+  onOpenNewGameModal?: () => void;
+  onOpenRestoreModal?: () => void;
+  onSaveGame?: () => void | Promise<void>;
+  canSaveGame?: boolean;
+  savingPortable?: boolean;
+  isDirtySinceLastSave?: boolean;
+  lastSavedAt?: string | null;
+  onOpenSaveHistory?: () => void;
   onContinueLatest: () => void;
   onOpenMyFranchise: () => void;
   onOpenTournament: () => void;
@@ -27,6 +49,14 @@ export function HomeView({
   savedSeasons,
   loadingSaves,
   onStartNew,
+  onOpenNewGameModal,
+  onOpenRestoreModal,
+  onSaveGame,
+  canSaveGame = false,
+  savingPortable = false,
+  isDirtySinceLastSave = false,
+  lastSavedAt = null,
+  onOpenSaveHistory,
   onContinueLatest,
   onOpenMyFranchise,
   onOpenTournament,
@@ -98,12 +128,34 @@ export function HomeView({
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={onStartNew}
+                data-testid="home-new-game-btn"
+                onClick={() => (onOpenNewGameModal ? onOpenNewGameModal() : onStartNew())}
                 className="inline-flex items-center gap-2.5 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-6 py-3.5 text-sm font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Play className="h-4 w-4 fill-current" />
-                Start New Game
+                NEW GAME
               </button>
+
+              {onOpenRestoreModal && (
+                <button
+                  type="button"
+                  data-testid="home-restore-game-btn"
+                  onClick={onOpenRestoreModal}
+                  className="inline-flex items-center gap-2 rounded-lg border border-sky-400/45 bg-sky-500/15 px-5 py-3.5 text-sm font-bold text-sky-200 hover:bg-sky-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Upload className="h-4 w-4 text-sky-300" />
+                  RESTORE GAME
+                </button>
+              )}
+
+              {canSaveGame && onSaveGame && (
+                <SaveGameButton
+                  onClick={onSaveGame}
+                  busy={savingPortable}
+                  variant="primary"
+                  label="SAVE GAME"
+                />
+              )}
 
               <button
                 type="button"
@@ -145,6 +197,23 @@ export function HomeView({
                 <Users className="h-4 w-4 text-amber-400" />
                 Auction Player Pool
               </button>
+
+              {onOpenSaveHistory && (
+                <button
+                  type="button"
+                  onClick={onOpenSaveHistory}
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#0B111E] px-4 py-3.5 text-sm font-semibold text-slate-200 hover:bg-[#131C30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <History className="h-4 w-4 text-emerald-400" />
+                  <span>
+                    {lastSavedAt
+                      ? isDirtySinceLastSave
+                        ? 'Unsaved Changes'
+                        : `Exported ${formatRelativeSaveTime(lastSavedAt)}`
+                      : 'Save Status'}
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -243,7 +312,8 @@ export function HomeView({
                       >
                         <div className="min-w-0">
                           <p className="font-semibold text-amber-400 truncate">
-                            Mega Auction: {a.auctionName} ({a.phase})
+                            Mega Auction: {a.auctionName} (
+                            {a.phase === 'SET_TRANSITION' ? 'Paused Between Sets' : a.phase})
                           </p>
                           <p className="mt-0.5 text-slate-400 font-mono">
                             {a.userFranchise} · Lot {a.lotNumber}/{a.totalLots} · Purse {formatLakhs(a.userPurseRemainingLakhs)}
@@ -372,7 +442,7 @@ export function HomeView({
             onClick={onOpenPlayerPool}
             className="py-6 sm:px-6 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
           >
-            <p className="font-mono text-3xl font-bold text-white">518 Players</p>
+            <p className="font-mono text-3xl font-bold text-white">519 Players</p>
             <p className="mt-1.5 text-sm font-semibold text-amber-400">48 Ordered Auction Sets →</p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
               Explore the complete Mega Auction player pool, fair values, ICC T20I rankings, and base prices.
@@ -424,7 +494,7 @@ export function HomeView({
               <div>
                 <h3 className="font-semibold text-white">1. Franchise Selection & Mega Auction</h3>
                 <p className="mt-1 text-slate-400">
-                  Choose any of the ten IPL franchises under Mega Auction rules (₹120 Cr purse, 18–25 squad, max 8 overseas). The nine rival franchises are operated independently by AI bidders.
+                  Choose any of the ten IPL franchises under Mega Auction rules (₹120 Cr purse, 24–25 squad, max 8 overseas). The nine rival franchises are operated independently by AI bidders.
                 </p>
               </div>
               <div>

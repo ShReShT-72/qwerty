@@ -22,6 +22,7 @@ import type {
   TournamentPlayerRecord
 } from '../../shared/types.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface MatchReadyViewProps {
   season: SeasonSnapshot;
@@ -31,6 +32,8 @@ interface MatchReadyViewProps {
   onEditPlayingXI: () => Promise<void>;
   onBackToFixtures: () => void;
   onBackToDashboard: () => void;
+  onSaveGame?: () => void | Promise<void>;
+  savingPortable?: boolean;
 }
 
 function TeamLineupPanel({
@@ -204,7 +207,9 @@ export function MatchReadyView({
   onStartMatch,
   onEditPlayingXI,
   onBackToFixtures,
-  onBackToDashboard
+  onBackToDashboard,
+  onSaveGame,
+  savingPortable = false
 }: MatchReadyViewProps) {
   const prep = fixture.preparation;
   const homeTeam = season.franchises[fixture.homeFranchise];
@@ -258,6 +263,9 @@ export function MatchReadyView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onSaveGame && (
+            <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+          )}
           <button
             type="button"
             disabled={busy}

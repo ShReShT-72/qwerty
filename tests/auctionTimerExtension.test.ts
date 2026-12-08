@@ -80,6 +80,7 @@ export async function runAuctionTimerExtensionTests(options?: {
         prevVersion + 1,
         `${tc.label}: stateVersion must increment`
       );
+      console.log(`  [OK] ${tc.label}`);
     }
 
     // ------------------------------------------------------------------
@@ -116,6 +117,7 @@ export async function runAuctionTimerExtensionTests(options?: {
       const wrongFranchise = applyFranchiseBid(state, 'MI', true);
       assert.strictEqual(wrongFranchise.accepted, false, 'Manual bid for AI franchise must fail');
       assert.strictEqual(state.countdownSeconds, 1, 'Invalid franchise bid must not extend timer');
+      console.log('  [OK] Scenario 7: Invalid bids do not extend the timer');
     }
 
     // ------------------------------------------------------------------
@@ -155,6 +157,7 @@ export async function runAuctionTimerExtensionTests(options?: {
       const postSold = applyFranchiseBid(state, 'KKR', false);
       assert.strictEqual(postSold.accepted, false, 'Bid after SOLD must be rejected');
       assert.strictEqual(state.countdownSeconds, 0, 'Post-SOLD bid must not extend timer');
+      console.log('  [OK] Scenario 8: Rejected bids do not extend the timer');
     }
 
     // ------------------------------------------------------------------
@@ -183,6 +186,7 @@ export async function runAuctionTimerExtensionTests(options?: {
         );
         assert.ok(tickState.currentBidLakhs >= beforeBid);
       }
+      console.log('  [OK] Scenario 9: AI bid extends the timer');
     }
 
     // ------------------------------------------------------------------
@@ -216,6 +220,7 @@ export async function runAuctionTimerExtensionTests(options?: {
       assert.strictEqual(applyFranchiseBid(rel, 'KKR', false).state.countdownSeconds, 12); // min(10+3, 12)
       rel.countdownSeconds = 0.5;
       assert.strictEqual(applyFranchiseBid(rel, 'CSK', true).state.countdownSeconds, 3.5);
+      console.log('  [OK] Scenario 10 & 11: Human bid & multi-bid caps across FAST (5s), STANDARD (8s), RELAXED (12s)');
     }
 
     // ------------------------------------------------------------------
@@ -269,6 +274,7 @@ export async function runAuctionTimerExtensionTests(options?: {
       tickAuctionState(state);
       assert.strictEqual(state.countdownSeconds, 0);
       assert.strictEqual(state.phase, 'SOLD');
+      console.log('  [OK] Scenario 12: Countdown continues normally after extension (4->3->2->1->0 & 3.5->2.5->1.5->0.5->0)');
     }
 
     // ------------------------------------------------------------------
@@ -290,6 +296,7 @@ export async function runAuctionTimerExtensionTests(options?: {
       assert.strictEqual(recovered!.stateVersion, state.stateVersion);
 
       await deleteAuctionFromDisk(state.id);
+      console.log('  [OK] Scenario 14 (Disk): Saved auction recovery preserves extended timer');
     }
 
     // ------------------------------------------------------------------
@@ -308,6 +315,7 @@ export async function runAuctionTimerExtensionTests(options?: {
 
       const lateAfterUnsold = applyFranchiseBid(state, 'CSK', true);
       assert.strictEqual(lateAfterUnsold.accepted, false, 'Bid after UNSOLD must be rejected');
+      console.log('  [OK] Scenario 15 (Engine): Timer expiry prevents late bids');
     }
 
     // ------------------------------------------------------------------
@@ -477,6 +485,39 @@ export async function runAuctionTimerExtensionTests(options?: {
 
       // Clean up server auction
       await fetch(`${baseUrl}/api/auctions/${auctionId}`, { method: 'DELETE' });
+
+      // Malformed HTTP bid payload check + STANDARD (8s) & RELAXED (12s) live HTTP speed checks
+      for (const speed of ['STANDARD', 'RELAXED'] as const) {
+        const expectedMax = speed === 'STANDARD' ? 8 : 12;
+        const cResp = await fetch(`${baseUrl}/api/auctions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ config: makeConfig(speed, 'CSK'), seed: 54321 })
+        });
+        assert.strictEqual(cResp.status, 201);
+        const cState = ((await cResp.json()) as { state: AuctionState }).state;
+        createdIds.push(cState.id);
+        assert.strictEqual(cState.maxCountdownSeconds, expectedMax);
+        assert.strictEqual(cState.countdownSeconds, expectedMax);
+
+        await fetch(`${baseUrl}/api/auctions/${cState.id}/next`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+
+        // Malformed bidAmountLakhs must return 400 and never extend timer
+        const badPayload = await fetch(`${baseUrl}/api/auctions/${cState.id}/bid`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bidAmountLakhs: 'not-a-number' })
+        });
+        assert.strictEqual(badPayload.status, 400);
+
+        await fetch(`${baseUrl}/api/auctions/${cState.id}`, { method: 'DELETE' });
+      }
+
+      console.log('  [OK] Scenario 13 & Live HTTP Server Sync / Lock / Refresh / Expiry / Speeds verified');
     }
 
     // Also make sure human pass/withdraw still works cleanly

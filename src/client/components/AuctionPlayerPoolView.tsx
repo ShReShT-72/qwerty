@@ -163,7 +163,7 @@ export function AuctionPlayerPoolView({ auctionState, onBack }: AuctionPlayerPoo
             Auction Player Pool ({players.length} Players · {availableSets.length} Sets)
           </h1>
           <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-slate-400">
-            Browse all 518 cricketers across the 48 ordered auction sets. Filter by role, nationality, base price, and real-time auction status. Click any player for complete career stats and scouting attributes.
+            Browse all 519 cricketers across the 48 ordered auction sets. Filter by role, nationality, base price, and real-time auction status. Click any player for complete career stats and scouting attributes.
           </p>
         </div>
 
@@ -324,7 +324,7 @@ export function AuctionPlayerPoolView({ auctionState, onBack }: AuctionPlayerPoo
                       </td>
                       <td className="px-4 py-3 text-slate-200 whitespace-nowrap">{p.role}</td>
                       <td className="px-4 py-3 text-slate-300 whitespace-nowrap">
-                        {p.nationality} ({p.isOverseas ? 'Overseas' : 'Indian'})
+                        {p.isOverseas ? 'Overseas' : 'Indian'}
                       </td>
                       <td className="px-4 py-3 text-slate-400 whitespace-nowrap">
                         {p.battingStyle} · {p.bowlingStyle}

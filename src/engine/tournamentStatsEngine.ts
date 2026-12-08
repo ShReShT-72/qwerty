@@ -336,13 +336,24 @@ export function applyCompletedMatchToSeasonStats(
       }
     }
 
-    for (const ev of inn.deliveries) {
-      if (!ev.isWicket || !ev.fielderId) continue;
-      const fielder = playerLookup.get(ev.fielderId);
-      if (!fielder) continue;
-      if (ev.dismissalKind === 'CAUGHT') fielder.seasonStats.catches += 1;
-      else if (ev.dismissalKind === 'RUN_OUT') fielder.seasonStats.runOuts += 1;
-      else if (ev.dismissalKind === 'STUMPED') fielder.seasonStats.stumpings += 1;
+    if (inn.deliveries.length > 0) {
+      for (const ev of inn.deliveries) {
+        if (!ev.isWicket || !ev.fielderId) continue;
+        const fielder = playerLookup.get(ev.fielderId);
+        if (!fielder) continue;
+        if (ev.dismissalKind === 'CAUGHT') fielder.seasonStats.catches += 1;
+        else if (ev.dismissalKind === 'RUN_OUT') fielder.seasonStats.runOuts += 1;
+        else if (ev.dismissalKind === 'STUMPED') fielder.seasonStats.stumpings += 1;
+      }
+    } else {
+      for (const b of inn.battingCard) {
+        if (!b.isOut || !b.fielderId) continue;
+        const fielder = playerLookup.get(b.fielderId);
+        if (!fielder) continue;
+        if (b.dismissalKind === 'CAUGHT') fielder.seasonStats.catches += 1;
+        else if (b.dismissalKind === 'RUN_OUT') fielder.seasonStats.runOuts += 1;
+        else if (b.dismissalKind === 'STUMPED') fielder.seasonStats.stumpings += 1;
+      }
     }
   };
 
@@ -356,6 +367,24 @@ export function applyCompletedMatchToSeasonStats(
 
   fixture.statsApplied = true;
   return true;
+}
+
+function compactCompletedFixtureTelemetry(fixture: TournamentFixture): boolean {
+  if (fixture.status !== 'COMPLETED' || !fixture.matchState || fixture.matchState.phase !== 'COMPLETED') {
+    return false;
+  }
+  let compacted = false;
+  for (const inn of fixture.matchState.innings) {
+    if (inn && inn.deliveries.length > 0) {
+      inn.deliveries = [];
+      compacted = true;
+    }
+  }
+  if (fixture.matchState.impactPreviousState !== null && fixture.matchState.impactPreviousState !== undefined) {
+    fixture.matchState.impactPreviousState = null;
+    compacted = true;
+  }
+  return compacted;
 }
 
 function createPlayoffFixture(
@@ -572,6 +601,11 @@ export function reconcileSeasonProgress(season: SeasonSnapshot): boolean {
   for (const fixture of season.fixtures) {
     if (fixture.status === 'COMPLETED' && !fixture.statsApplied && fixture.matchState) {
       if (applyCompletedMatchToSeasonStats(season, fixture)) {
+        changed = true;
+      }
+    }
+    if (fixture.status === 'COMPLETED' && fixture.statsApplied) {
+      if (compactCompletedFixtureTelemetry(fixture)) {
         changed = true;
       }
     }

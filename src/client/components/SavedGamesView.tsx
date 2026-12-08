@@ -1,8 +1,9 @@
-import { ArrowRight, Play, Trash2, Trophy } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowRight, Download, History, Play, Save, Trash2, Trophy, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
 import type { SavedAuctionMeta, SavedSeasonMeta } from '../../shared/types.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface SavedGamesViewProps {
   savedAuctions: SavedAuctionMeta[];
@@ -14,6 +15,18 @@ interface SavedGamesViewProps {
   onOpenSeason: (id: string) => void;
   onDeleteSeason: (id: string) => void;
   onCreateSeasonFromAuction: (auctionId: string) => void;
+  onExportAuction: (id: string, name: string) => Promise<void>;
+  onExportSeason: (id: string, name: string) => Promise<void>;
+  onSaveGame?: () => void | Promise<void>;
+  canSaveActiveGame?: boolean;
+  savingPortable?: boolean;
+  onSavePortableEntry?: (params: { auctionId?: string; seasonId?: string }) => Promise<void>;
+  onOpenRestoreModal?: () => void;
+  onOpenSaveHistory?: () => void;
+  onImportBackup: (
+    payload: unknown,
+    overwrite?: boolean
+  ) => Promise<{ ok: boolean; conflict?: boolean; message: string }>;
 }
 
 export function SavedGamesView({
@@ -25,34 +38,168 @@ export function SavedGamesView({
   onDeleteAuction,
   onOpenSeason,
   onDeleteSeason,
-  onCreateSeasonFromAuction
+  onCreateSeasonFromAuction,
+  onExportAuction,
+  onExportSeason,
+  onSaveGame,
+  canSaveActiveGame = false,
+  savingPortable = false,
+  onSavePortableEntry,
+  onOpenRestoreModal,
+  onOpenSaveHistory,
+  onImportBackup
 }: SavedGamesViewProps) {
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [pendingConflictPayload, setPendingConflictPayload] = useState<unknown | null>(null);
+  const [busyBackup, setBusyBackup] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileSelected = async (file: File | undefined) => {
+    if (!file) return;
+    setBackupNotice(null);
+    setPendingConflictPayload(null);
+    setBusyBackup(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      const result = await onImportBackup(parsed, false);
+      if (result.ok) {
+        setBackupNotice({ type: 'ok', text: result.message });
+      } else if (result.conflict) {
+        setPendingConflictPayload(parsed);
+        setBackupNotice({ type: 'err', text: result.message });
+      } else {
+        setBackupNotice({ type: 'err', text: result.message });
+      }
+    } catch (err) {
+      setBackupNotice({
+        type: 'err',
+        text: err instanceof Error ? `Invalid JSON backup file (${err.message}).` : 'Invalid JSON backup file.'
+      });
+    } finally {
+      setBusyBackup(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleConfirmOverwrite = async () => {
+    if (!pendingConflictPayload) return;
+    setBusyBackup(true);
+    try {
+      const result = await onImportBackup(pendingConflictPayload, true);
+      setPendingConflictPayload(null);
+      setBackupNotice({ type: result.ok ? 'ok' : 'err', text: result.message });
+    } finally {
+      setBusyBackup(false);
+    }
+  };
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:py-10 space-y-8">
       <header className="flex flex-col gap-4 border-b border-white/[0.08] pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-widest text-amber-400">
-            Persistent Career & Snapshot Storage
+            Career Save Registry & Backup Portability
           </p>
           <h1 className="mt-1.5 font-display text-4xl font-extrabold text-white sm:text-5xl">
             Saved Auctions & Seasons
           </h1>
           <p className="mt-1.5 text-sm text-slate-400">
-            Resume any unfinished Mega Auction, inspect completed auction squads, or continue an existing Season Snapshot into Tournament Setup.
+            Resume any unfinished Mega Auction, inspect completed auction squads, or export/import complete JSON backups across sessions.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onStartNewAuction}
-          className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-5 py-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Play className="h-3.5 w-3.5 fill-current" />
-          Start New Mega Auction
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {canSaveActiveGame && onSaveGame && (
+            <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+          )}
+
+          {onOpenRestoreModal && (
+            <button
+              type="button"
+              onClick={onOpenRestoreModal}
+              className="inline-flex items-center gap-2 rounded-lg border border-sky-400/45 bg-sky-500/15 px-4 py-3 text-xs font-bold text-sky-200 hover:bg-sky-500/25 whitespace-nowrap cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5 text-sky-300" />
+              <span>RESTORE GAME</span>
+            </button>
+          )}
+
+          {onOpenSaveHistory && (
+            <button
+              type="button"
+              onClick={onOpenSaveHistory}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#0B111E] px-3.5 py-3 text-xs font-semibold text-slate-200 hover:bg-white/10 whitespace-nowrap cursor-pointer"
+            >
+              <History className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Save History</span>
+            </button>
+          )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={(e) => void handleFileSelected(e.target.files?.[0])}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={busyBackup}
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#0B111E] px-4 py-3 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+          >
+            <Upload className="h-3.5 w-3.5 text-amber-400" />
+            <span>{busyBackup ? 'Importing...' : 'Quick Import JSON'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onStartNewAuction}
+            className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-5 py-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Play className="h-3.5 w-3.5 fill-current" />
+            Start New Mega Auction
+          </button>
+        </div>
       </header>
+
+      {backupNotice && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+            backupNotice.type === 'ok'
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
+              : 'border-amber-500/40 bg-amber-500/10 text-amber-100'
+          }`}
+        >
+          <span>{backupNotice.text}</span>
+          <div className="flex items-center gap-2">
+            {pendingConflictPayload !== null && (
+              <button
+                type="button"
+                disabled={busyBackup}
+                onClick={() => void handleConfirmOverwrite()}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
+              >
+                Overwrite Existing Save
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setBackupNotice(null);
+                setPendingConflictPayload(null);
+              }}
+              className="text-slate-300 hover:text-white cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <p className="py-12 text-center text-sm text-slate-400">Loading saved games...</p>
@@ -101,7 +248,7 @@ export function SavedGamesView({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => onOpenSeason(s.id)}
@@ -109,6 +256,31 @@ export function SavedGamesView({
                         >
                           <span>Continue</span>
                           <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSavePortableEntry
+                              ? void onSavePortableEntry({ seasonId: s.id, auctionId: s.sourceAuctionId })
+                              : void onExportSeason(s.id, s.tournamentName)
+                          }
+                          aria-label={`Save portable file for ${s.tournamentName}`}
+                          title="Download portable .iplgame.json save file"
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          <span>SAVE GAME</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void onExportSeason(s.id, s.tournamentName)}
+                          aria-label={`Export ${s.tournamentName} JSON`}
+                          title="Download Season JSON backup"
+                          className="rounded-lg border border-white/15 bg-[#050811] p-2 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                        >
+                          <Download className="h-4 w-4" />
                         </button>
 
                         {confirmDeleteKey === delKey ? (
@@ -187,7 +359,8 @@ export function SavedGamesView({
                               isDone ? 'text-emerald-400' : 'text-amber-400'
                             }`}
                           >
-                            {a.userFranchise} · Mega Auction · {a.phase}
+                            {a.userFranchise} · Mega Auction ·{' '}
+                            {a.phase === 'SET_TRANSITION' ? 'Paused Between Sets' : a.phase}
                           </p>
                           <p className="truncate text-sm font-bold text-white">{a.auctionName}</p>
                           <p className="mt-0.5 font-mono text-xs text-slate-400 tabular-nums">
@@ -215,6 +388,31 @@ export function SavedGamesView({
                             Resume
                           </button>
                         )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSavePortableEntry
+                              ? void onSavePortableEntry({ auctionId: a.id })
+                              : void onExportAuction(a.id, a.auctionName)
+                          }
+                          aria-label={`Save portable file for ${a.auctionName}`}
+                          title="Download portable .iplgame.json save file"
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          <span>SAVE GAME</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void onExportAuction(a.id, a.auctionName)}
+                          aria-label={`Export ${a.auctionName} JSON`}
+                          title="Download Auction JSON backup"
+                          className="rounded-lg border border-white/15 bg-[#050811] p-2 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                        >
+                          <Download className="h-4 w-4" />
+                        </button>
 
                         {confirmDeleteKey === delKey ? (
                           <div className="inline-flex items-center gap-1.5">

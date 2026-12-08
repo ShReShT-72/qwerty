@@ -10,6 +10,10 @@ import type {
   LiveMatchState,
   MatchControlMode,
   MatchSelectionValidationResult,
+  PortableGameSaveFile,
+  PortableGameStage,
+  PortableSavePreview,
+  PortableSaveRestoreMode,
   SavedAuctionMeta,
   SavedSeasonMeta,
   SeasonSnapshot,
@@ -30,18 +34,41 @@ export interface CatalogResponse {
   players: AuctionPlayer[];
 }
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {})
-    }
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init?.headers ?? {})
+      }
+    });
+  } catch (err) {
+    throw new ApiError(
+      err instanceof Error ? err.message : 'Unable to reach server.',
+      0
+    );
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const msg = typeof data?.error === 'string' ? data.error : `Request failed (${res.status})`;
-    throw new Error(msg);
+    const msg =
+      typeof data?.error === 'string'
+        ? data.error
+        : res.status === 413
+          ? 'Uploaded save file exceeds the 30 MiB maximum upload size.'
+          : `Request failed (${res.status})`;
+    throw new ApiError(msg, res.status);
   }
   return data as T;
 }
@@ -71,6 +98,25 @@ export const api = {
   deleteAuction(id: string): Promise<{ deleted: boolean }> {
     return requestJson<{ deleted: boolean }>(`/api/auctions/${encodeURIComponent(id)}`, {
       method: 'DELETE'
+    });
+  },
+
+  exportAuction(id: string): Promise<{
+    format: string;
+    kind: 'AUCTION';
+    exportedAt: string;
+    auction: AuctionState;
+  }> {
+    return requestJson(`/api/auctions/${encodeURIComponent(id)}/export`);
+  },
+
+  importAuction(
+    backup: unknown,
+    overwrite = false
+  ): Promise<{ imported: boolean; overwritten: boolean; state: AuctionState }> {
+    return requestJson('/api/auctions/import', {
+      method: 'POST',
+      body: JSON.stringify({ backup, overwrite })
     });
   },
 
@@ -105,6 +151,21 @@ export const api = {
     });
   },
 
+  continueSet(
+    id: string,
+    expectedCompletedSetNumber?: number
+  ): Promise<{ state: AuctionState; alreadyContinued?: boolean }> {
+    return requestJson<{ state: AuctionState; alreadyContinued?: boolean }>(
+      `/api/auctions/${encodeURIComponent(id)}/continue-set`,
+      {
+        method: 'POST',
+        body: JSON.stringify(
+          expectedCompletedSetNumber !== undefined ? { expectedCompletedSetNumber } : {}
+        )
+      }
+    );
+  },
+
   resolveLot(id: string): Promise<{ state: AuctionState }> {
     return requestJson<{ state: AuctionState }>(`/api/auctions/${encodeURIComponent(id)}/resolve-lot`, {
       method: 'POST',
@@ -116,6 +177,13 @@ export const api = {
     return requestJson<{ state: AuctionState }>(`/api/auctions/${encodeURIComponent(id)}/pause`, {
       method: 'POST',
       body: JSON.stringify({})
+    });
+  },
+
+  pauseAuction(id: string): Promise<{ state: AuctionState }> {
+    return requestJson<{ state: AuctionState }>(`/api/auctions/${encodeURIComponent(id)}/pause`, {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'PAUSE' })
     });
   },
 
@@ -166,6 +234,25 @@ export const api = {
 
   getSeason(id: string): Promise<{ season: SeasonSnapshot }> {
     return requestJson<{ season: SeasonSnapshot }>(`/api/seasons/${encodeURIComponent(id)}`);
+  },
+
+  exportSeason(id: string): Promise<{
+    format: string;
+    kind: 'SEASON';
+    exportedAt: string;
+    season: SeasonSnapshot;
+  }> {
+    return requestJson(`/api/seasons/${encodeURIComponent(id)}/export`);
+  },
+
+  importSeason(
+    backup: unknown,
+    overwrite = false
+  ): Promise<{ imported: boolean; overwritten: boolean; season: SeasonSnapshot }> {
+    return requestJson('/api/seasons/import', {
+      method: 'POST',
+      body: JSON.stringify({ backup, overwrite })
+    });
   },
 
   createSeasonFromAuction(
@@ -458,6 +545,79 @@ export const api = {
   deleteSeason(id: string): Promise<{ deleted: boolean }> {
     return requestJson<{ deleted: boolean }>(`/api/seasons/${encodeURIComponent(id)}`, {
       method: 'DELETE'
+    });
+  },
+
+  exportPortableSave(payload: {
+    auctionId?: string | null;
+    seasonId?: string | null;
+    activeFixtureId?: string | null;
+    activeRouteHint?: string | null;
+  }): Promise<{ filename: string; save: PortableGameSaveFile }> {
+    return requestJson<{ filename: string; save: PortableGameSaveFile }>(
+      '/api/portable-saves/export',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    );
+  },
+
+  previewPortableSave(
+    save: unknown,
+    options?: { includeSave?: boolean; rawJson?: string }
+  ): Promise<{ preview: PortableSavePreview; normalizedSave?: PortableGameSaveFile }> {
+    const includeSave = options?.includeSave !== false;
+    const rawJson = options?.rawJson;
+    if (typeof rawJson === 'string') {
+      return requestJson<{ preview: PortableSavePreview; normalizedSave?: PortableGameSaveFile }>(
+        `/api/portable-saves/preview?includeSave=${includeSave ? 'true' : 'false'}`,
+        {
+          method: 'POST',
+          body: rawJson
+        }
+      );
+    }
+    return requestJson<{ preview: PortableSavePreview; normalizedSave?: PortableGameSaveFile }>(
+      `/api/portable-saves/preview?includeSave=${includeSave ? 'true' : 'false'}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ save })
+      }
+    );
+  },
+
+  restorePortableSave(payload: {
+    save?: unknown;
+    rawJson?: string;
+    mode: PortableSaveRestoreMode;
+    confirmReplace?: boolean;
+  }): Promise<{
+    restored: boolean;
+    mode: PortableSaveRestoreMode;
+    replacedExisting: boolean;
+    migratedFromVersion: number | null;
+    migrationNotes: string[];
+    auction: AuctionState | null;
+    season: SeasonSnapshot | null;
+    activeFixtureId: string | null;
+    stage: PortableGameStage;
+    stageLabel: string;
+    recommendedRoute: string;
+  }> {
+    if (typeof payload.rawJson === 'string') {
+      const params = new URLSearchParams({
+        mode: payload.mode,
+        confirmReplace: payload.confirmReplace ? 'true' : 'false'
+      });
+      return requestJson(`/api/portable-saves/restore?${params.toString()}`, {
+        method: 'POST',
+        body: payload.rawJson
+      });
+    }
+    return requestJson('/api/portable-saves/restore', {
+      method: 'POST',
+      body: JSON.stringify(payload)
     });
   }
 };

@@ -5,6 +5,7 @@ import type {
   AuctionPlayer,
   AuctionResultsReport,
   AuctionSet,
+  AuctionSetTransitionState,
   AuctionState,
   BidLogEntry,
   FranchiseCode,
@@ -26,7 +27,8 @@ import { analyzeSquad } from './squadOptimizer.ts';
 import {
   computeFairMarketValueLakhs,
   computePlayerSalaryCapLakhs,
-  computePlayerUrgentSalaryCapLakhs
+  computePlayerUrgentSalaryCapLakhs,
+  getFranchiseMarqueeRemainingCapLakhs
 } from './valuation.ts';
 import {
   determineDynamicMode,
@@ -130,29 +132,44 @@ function buildQueueForPreset(
   seed: number
 ): string[] {
   const all = Array.from(playerMap.values());
-  const minNeededTotal = Math.min(all.length, config.minSquadSize * 10 + 30);
+  const minNeededTotal = Math.min(all.length, config.minSquadSize * 10 + 50);
+  const minDomesticBudgetNeeded = Math.max(0, config.minSquadSize * 5);
+
+  const padSelection = (base: AuctionPlayer[]): AuctionPlayer[] => {
+    const selectedSet = new Set(base.map((p) => p.id));
+    const currentDomesticBudget = base.filter(
+      (p) => !p.isOverseas && p.eligibility.basePriceLakhs <= 30
+    ).length;
+    const needBudget = Math.max(0, minDomesticBudgetNeeded - currentDomesticBudget);
+
+    const remainingDomesticBudget = all.filter(
+      (p) => !selectedSet.has(p.id) && !p.isOverseas && p.eligibility.basePriceLakhs <= 30
+    );
+    const result = [...base];
+
+    for (const p of remainingDomesticBudget.slice(0, needBudget)) {
+      result.push(p);
+      selectedSet.add(p.id);
+    }
+
+    if (result.length < minNeededTotal) {
+      const remaining = all.filter((p) => !selectedSet.has(p.id));
+      for (const p of remaining.slice(0, minNeededTotal - result.length)) {
+        result.push(p);
+        selectedSet.add(p.id);
+      }
+    }
+
+    return result;
+  };
 
   let selected: AuctionPlayer[];
   if (config.poolPreset === 'COMPACT') {
     const core = all.filter((p) => COMPACT_CORE_SETS.has(p.eligibility.auctionSet));
-    if (core.length >= minNeededTotal) {
-      selected = core;
-    } else {
-      const coreIds = new Set(core.map((p) => p.id));
-      const extras = all.filter((p) => !coreIds.has(p.id)).slice(0, minNeededTotal - core.length);
-      selected = [...core, ...extras];
-    }
+    selected = padSelection(core);
   } else if (config.poolPreset === 'STARTERS') {
     const starters = all.filter((p) => STARTERS_SETS.has(p.eligibility.auctionSet));
-    if (starters.length >= minNeededTotal) {
-      selected = starters;
-    } else {
-      const starterIds = new Set(starters.map((p) => p.id));
-      const extras = all
-        .filter((p) => !starterIds.has(p.id))
-        .slice(0, minNeededTotal - starters.length);
-      selected = [...starters, ...extras];
-    }
+    selected = padSelection(starters);
   } else {
     selected = all;
   }
@@ -173,6 +190,132 @@ function buildQueueForPreset(
   }
 
   return queue;
+}
+
+interface OrderedSetSegment {
+  setNumber: number;
+  setName: AuctionSet;
+  startIndex: number;
+  endIndex: number;
+  playerIds: string[];
+}
+
+export function getSetCategoryLabel(setName: AuctionSet): string {
+  if (setName === 'Marquee Set 1') return 'Marquee Players';
+  if (/^Set [1-5]$/.test(setName)) {
+    return setName === 'Set 5' || setName === 'Set 4'
+      ? 'Emerging & Utility All-Phase Pool'
+      : 'Core Capped All-Phase Pool';
+  }
+  if (/^UBA\d+$/.test(setName)) return 'Uncapped Batters';
+  if (/^UAL\d+$/.test(setName)) return 'Uncapped All-rounders';
+  if (/^UWK\d+$/.test(setName)) return 'Uncapped Wicketkeepers';
+  if (/^UFA\d+$/.test(setName)) return 'Uncapped Fast Bowlers';
+  if (/^USP\d+$/.test(setName)) return 'Uncapped Spin Bowlers';
+  if (/^BA\d+$/.test(setName)) return 'Capped Batters';
+  if (/^AL\d+$/.test(setName)) return 'Capped All-rounders';
+  if (/^WK\d+$/.test(setName)) return 'Capped Wicketkeepers';
+  if (/^FA\d+$/.test(setName)) return 'Capped Fast Bowlers';
+  if (/^SP\d+$/.test(setName)) return 'Capped Spin Bowlers';
+  return 'Auction Pool Set';
+}
+
+function computeOrderedSetSegments(
+  queuePlayerIds: string[],
+  playerMap: Map<string, AuctionPlayer>
+): OrderedSetSegment[] {
+  const segments: OrderedSetSegment[] = [];
+  for (let i = 0; i < queuePlayerIds.length; i++) {
+    const player = playerMap.get(queuePlayerIds[i]);
+    if (!player) continue;
+    const setName = player.eligibility.auctionSet;
+    const prev = segments[segments.length - 1];
+    if (prev && prev.setName === setName) {
+      prev.endIndex = i;
+      prev.playerIds.push(player.id);
+    } else {
+      segments.push({
+        setNumber: segments.length + 1,
+        setName,
+        startIndex: i,
+        endIndex: i,
+        playerIds: [player.id]
+      });
+    }
+  }
+  return segments;
+}
+
+function buildSetTransitionState(
+  state: AuctionState,
+  playerMap: Map<string, AuctionPlayer>,
+  completionReason: 'SET_EXHAUSTED' | 'ALL_SQUADS_FULL',
+  nextIndex: number | null
+): AuctionSetTransitionState {
+  const segments = computeOrderedSetSegments(state.queuePlayerIds, playerMap);
+  const currentIdx = Math.max(0, Math.min(state.currentPlayerIndex, state.queuePlayerIds.length - 1));
+  const completedSegment =
+    segments.find((seg) => currentIdx >= seg.startIndex && currentIdx <= seg.endIndex) ??
+    segments[segments.length - 1];
+
+  const completedSetIds = new Set(completedSegment ? completedSegment.playerIds : []);
+  const soldInSet = state.soldPlayers.filter((s) => completedSetIds.has(s.player.id));
+  const unsoldInSetCount = state.unsoldPlayerIds.filter((id) => completedSetIds.has(id)).length;
+  const totalSpentLakhs = soldInSet.reduce((sum, s) => sum + s.priceLakhs, 0);
+
+  const topSale = [...soldInSet].sort((a, b) => b.priceLakhs - a.priceLakhs)[0] ?? null;
+
+  const isFinalSet = nextIndex === null || completionReason === 'ALL_SQUADS_FULL';
+  const nextSegment =
+    !isFinalSet && nextIndex !== null
+      ? segments.find((seg) => nextIndex >= seg.startIndex && nextIndex <= seg.endIndex) ?? null
+      : null;
+
+  const nextSetPreviewPlayers = nextSegment
+    ? nextSegment.playerIds
+        .slice(0, 6)
+        .map((id) => playerMap.get(id))
+        .filter((p): p is AuctionPlayer => Boolean(p))
+        .map((p) => ({
+          playerId: p.id,
+          name: p.name,
+          role: p.role,
+          nationality: p.nationality,
+          isOverseas: p.isOverseas,
+          basePriceLakhs: p.eligibility.basePriceLakhs
+        }))
+    : [];
+
+  return {
+    id: crypto.randomUUID(),
+    completedSetNumber: completedSegment ? completedSegment.setNumber : Math.max(1, segments.length),
+    totalSets: Math.max(1, segments.length),
+    completedSetName: completedSegment ? completedSegment.setName : 'Final Set',
+    completedSetCategory: completedSegment
+      ? getSetCategoryLabel(completedSegment.setName)
+      : 'Auction Set',
+    playersProcessedCount: soldInSet.length + unsoldInSetCount,
+    playersTotalInSet: completedSegment ? completedSegment.playerIds.length : 0,
+    playersSoldCount: soldInSet.length,
+    playersUnsoldCount: unsoldInSetCount,
+    totalSpentLakhs,
+    highestSale: topSale
+      ? {
+          playerName: topSale.player.name,
+          franchiseCode: topSale.franchiseCode,
+          priceLakhs: topSale.priceLakhs
+        }
+      : null,
+    isFinalSet: isFinalSet || !nextSegment,
+    completionReason,
+    nextSetNumber: !isFinalSet && nextSegment ? nextSegment.setNumber : null,
+    nextSetName: !isFinalSet && nextSegment ? nextSegment.setName : null,
+    nextSetCategory: !isFinalSet && nextSegment ? getSetCategoryLabel(nextSegment.setName) : null,
+    nextSetPlayerCount: !isFinalSet && nextSegment ? nextSegment.playerIds.length : 0,
+    nextSetPreviewPlayers,
+    nextPlayerIndex: !isFinalSet && nextSegment ? nextIndex : null,
+    enteredAt: new Date().toISOString()
+  };
 }
 
 export function createInitialAuctionState(
@@ -233,6 +376,7 @@ export function createInitialAuctionState(
     seed,
     phase: firstPlayer ? 'INTRO' : 'COMPLETED',
     phaseBeforePause: null,
+    setTransition: null,
     lotNumber: firstPlayer ? 1 : 0,
     queuePlayerIds,
     currentPlayerIndex: 0,
@@ -346,6 +490,14 @@ export function applyFranchiseBid(
 ): { state: AuctionState; accepted: boolean; error?: string } {
   if (state.phase === 'INTRO') {
     startBiddingForCurrentLot(state);
+  }
+
+  if (state.phase === 'SET_TRANSITION') {
+    return {
+      state,
+      accepted: false,
+      error: 'Auction is paused between sets. Continue to the next set to resume bidding.'
+    };
   }
 
   if (
@@ -473,6 +625,13 @@ export function applyHumanPassOrWithdraw(
   state: AuctionState,
   mode: 'PASS' | 'WITHDRAW'
 ): AuctionState {
+  if (
+    state.phase === 'SET_TRANSITION' ||
+    state.phase === 'PAUSED' ||
+    state.phase === 'COMPLETED'
+  ) {
+    return state;
+  }
   const humanCode = state.config.userFranchise;
   const human = state.franchises[humanCode];
   if (!human || !state.currentPlayer) return state;
@@ -619,6 +778,10 @@ export function finalizeCurrentLot(state: AuctionState): AuctionState {
 }
 
 export function advanceToNextLot(state: AuctionState): AuctionState {
+  if (state.phase === 'SET_TRANSITION' || state.phase === 'PAUSED' || state.phase === 'COMPLETED') {
+    return state;
+  }
+
   if (state.phase === 'INTRO') {
     return startBiddingForCurrentLot(state);
   }
@@ -632,34 +795,70 @@ export function advanceToNextLot(state: AuctionState): AuctionState {
     (f) => f.squad.length >= state.config.maxSquadSize
   );
 
+  const playerMap = buildAuctionPlayerMap(state.config);
+  const completedPlayer =
+    state.currentPlayer ??
+    playerMap.get(state.queuePlayerIds[state.currentPlayerIndex] ?? '') ??
+    null;
+  const completedSetName = completedPlayer?.eligibility.auctionSet ?? null;
+
   const nextIndex = state.currentPlayerIndex + 1;
-  if (allFull || nextIndex >= state.queuePlayerIds.length) {
-    state.phase = 'COMPLETED';
+  const nextPlayer =
+    nextIndex < state.queuePlayerIds.length
+      ? playerMap.get(state.queuePlayerIds[nextIndex]) ?? null
+      : null;
+
+  const enterSetTransition = (
+    reason: 'SET_EXHAUSTED' | 'ALL_SQUADS_FULL',
+    targetNextIndex: number | null
+  ): AuctionState => {
+    const transition = buildSetTransitionState(state, playerMap, reason, targetNextIndex);
+    state.phase = 'SET_TRANSITION';
+    state.setTransition = transition;
     state.currentPlayer = null;
-    touchAuctionState(state);
+    state.currentBidLakhs = 0;
+    state.highestBidder = null;
+    state.hasActiveBid = false;
+    state.countdownSeconds = 0;
+
+    for (const f of FRANCHISES) {
+      state.franchises[f.code].withdrawnCurrentLot = false;
+      state.franchises[f.code].passedCurrentLot = false;
+      state.franchises[f.code].lastDecision = null;
+      state.aiEvaluationsForLot[f.code] = null;
+    }
+
+    const paddedDone = String(transition.completedSetNumber).padStart(2, '0');
+    const summaryMsg = transition.isFinalSet
+      ? `Set ${paddedDone} (${transition.completedSetName}) completed — Mega Auction ready for final acknowledgement.`
+      : `Set ${paddedDone} (${transition.completedSetName}) completed. Auction paused before Set ${String(transition.nextSetNumber).padStart(2, '0')} (${transition.nextSetName}).`;
+
     appendFeed(
       state,
       createLogEntry(
         state.lotNumber,
         'system',
-        'Auction Complete',
+        `Set ${paddedDone} Complete`,
         'SYSTEM',
         null,
         null,
-        'All auction sets complete. Final squad reports are ready.'
+        summaryMsg
       )
     );
-    return state;
-  }
-
-  const playerMap = buildAuctionPlayerMap(state.config);
-  const nextPlayer = playerMap.get(state.queuePlayerIds[nextIndex]) ?? null;
-
-  if (!nextPlayer) {
-    state.phase = 'COMPLETED';
-    state.currentPlayer = null;
     touchAuctionState(state);
     return state;
+  };
+
+  if (allFull || !nextPlayer) {
+    return enterSetTransition(
+      allFull && nextPlayer ? 'ALL_SQUADS_FULL' : 'SET_EXHAUSTED',
+      null
+    );
+  }
+
+  // Pause unconditionally whenever moving from one auction set to the next
+  if (completedSetName && nextPlayer.eligibility.auctionSet !== completedSetName) {
+    return enterSetTransition('SET_EXHAUSTED', nextIndex);
   }
 
   state.currentPlayerIndex = nextIndex;
@@ -669,6 +868,7 @@ export function advanceToNextLot(state: AuctionState): AuctionState {
   state.highestBidder = null;
   state.hasActiveBid = false;
   state.countdownSeconds = state.maxCountdownSeconds;
+  state.setTransition = null;
   state.phase = 'INTRO';
 
   for (const f of FRANCHISES) {
@@ -695,8 +895,109 @@ export function advanceToNextLot(state: AuctionState): AuctionState {
   return state;
 }
 
+export function confirmSetTransition(
+  state: AuctionState,
+  options?: { expectedCompletedSetNumber?: number }
+): {
+  state: AuctionState;
+  transitioned: boolean;
+  alreadyContinued?: boolean;
+  error?: string;
+} {
+  if (state.phase !== 'SET_TRANSITION' || !state.setTransition) {
+    return { state, transitioned: false, alreadyContinued: true };
+  }
+
+  const transition = state.setTransition;
+  if (
+    options?.expectedCompletedSetNumber !== undefined &&
+    options.expectedCompletedSetNumber !== transition.completedSetNumber
+  ) {
+    return {
+      state,
+      transitioned: false,
+      error: `Set transition mismatch: expected Set ${options.expectedCompletedSetNumber}, currently at Set ${transition.completedSetNumber}.`
+    };
+  }
+
+  if (transition.isFinalSet || transition.nextPlayerIndex === null) {
+    state.phase = 'COMPLETED';
+    state.setTransition = null;
+    state.currentPlayer = null;
+    state.countdownSeconds = 0;
+    appendFeed(
+      state,
+      createLogEntry(
+        state.lotNumber,
+        'system',
+        'Mega Auction Completed',
+        'SYSTEM',
+        null,
+        null,
+        'All auction sets complete. Final squad reports are ready.'
+      )
+    );
+    touchAuctionState(state);
+    return { state, transitioned: true };
+  }
+
+  const playerMap = buildAuctionPlayerMap(state.config);
+  const nextIndex = transition.nextPlayerIndex;
+  const nextPlayer =
+    nextIndex >= 0 && nextIndex < state.queuePlayerIds.length
+      ? playerMap.get(state.queuePlayerIds[nextIndex]) ?? null
+      : null;
+
+  if (!nextPlayer) {
+    state.phase = 'COMPLETED';
+    state.setTransition = null;
+    state.currentPlayer = null;
+    state.countdownSeconds = 0;
+    touchAuctionState(state);
+    return { state, transitioned: true };
+  }
+
+  state.currentPlayerIndex = nextIndex;
+  state.lotNumber += 1;
+  state.currentPlayer = nextPlayer;
+  state.currentBidLakhs = nextPlayer.eligibility.basePriceLakhs;
+  state.highestBidder = null;
+  state.hasActiveBid = false;
+  state.countdownSeconds = state.maxCountdownSeconds;
+  state.phase = 'INTRO';
+  state.setTransition = null;
+
+  for (const f of FRANCHISES) {
+    state.franchises[f.code].withdrawnCurrentLot = false;
+    state.franchises[f.code].passedCurrentLot = false;
+    state.franchises[f.code].lastDecision = null;
+    state.aiEvaluationsForLot[f.code] = null;
+  }
+
+  const paddedNext = String(transition.nextSetNumber ?? 1).padStart(2, '0');
+  appendFeed(
+    state,
+    createLogEntry(
+      state.lotNumber,
+      nextPlayer.id,
+      nextPlayer.name,
+      'INTRO',
+      null,
+      nextPlayer.eligibility.basePriceLakhs,
+      `Set ${paddedNext} (${transition.nextSetName}) begins · Lot #${state.lotNumber}: ${nextPlayer.name} (${nextPlayer.role} · ${nextPlayer.nationality}) — Base ${formatLakhs(nextPlayer.eligibility.basePriceLakhs)}.`
+    )
+  );
+
+  touchAuctionState(state);
+  return { state, transitioned: true };
+}
+
 export function tickAuctionState(state: AuctionState): AuctionState {
-  if (state.phase === 'PAUSED' || state.phase === 'COMPLETED') {
+  if (
+    state.phase === 'PAUSED' ||
+    state.phase === 'SET_TRANSITION' ||
+    state.phase === 'COMPLETED'
+  ) {
     return state;
   }
 
@@ -794,32 +1095,66 @@ export function tickAuctionState(state: AuctionState): AuctionState {
   return state;
 }
 
-export function togglePauseAuction(state: AuctionState): AuctionState {
-  if (state.phase === 'COMPLETED') return state;
-  if (state.phase === 'PAUSED') {
-    state.phase = state.phaseBeforePause ?? 'BIDDING';
-    state.phaseBeforePause = null;
-  } else {
-    state.phaseBeforePause = state.phase;
-    state.phase = 'PAUSED';
+export function isAuctionPausablePhase(phase: AuctionState['phase']): boolean {
+  return phase !== 'PAUSED' && phase !== 'SET_TRANSITION' && phase !== 'COMPLETED';
+}
+
+export function pauseAuction(state: AuctionState): AuctionState {
+  if (!isAuctionPausablePhase(state.phase)) {
+    return state;
   }
+  state.phaseBeforePause = state.phase;
+  state.phase = 'PAUSED';
   touchAuctionState(state);
   return state;
 }
 
+export function togglePauseAuction(state: AuctionState): AuctionState {
+  if (state.phase === 'COMPLETED' || state.phase === 'SET_TRANSITION') return state;
+  if (state.phase === 'PAUSED') {
+    state.phase = state.phaseBeforePause ?? 'BIDDING';
+    state.phaseBeforePause = null;
+    touchAuctionState(state);
+    return state;
+  }
+  return pauseAuction(state);
+}
+
+function getLivePhase(state: AuctionState): AuctionState['phase'] {
+  return state.phase;
+}
+
 export function resolveLotInstantAI(state: AuctionState): AuctionState {
-  if (state.phase === 'INTRO') startBiddingForCurrentLot(state);
-  let safetyCounter = 0;
-  while (
-    state.phase !== 'SOLD' &&
-    state.phase !== 'UNSOLD' &&
-    state.phase !== 'COMPLETED' &&
-    safetyCounter < 180
+  const initialPhase = getLivePhase(state);
+  if (
+    initialPhase === 'SET_TRANSITION' ||
+    initialPhase === 'PAUSED' ||
+    initialPhase === 'COMPLETED'
   ) {
+    return state;
+  }
+  if (initialPhase === 'INTRO') startBiddingForCurrentLot(state);
+  let safetyCounter = 0;
+  while (safetyCounter < 180) {
+    const phase = getLivePhase(state);
+    if (
+      phase === 'SOLD' ||
+      phase === 'UNSOLD' ||
+      phase === 'SET_TRANSITION' ||
+      phase === 'COMPLETED'
+    ) {
+      break;
+    }
     tickAuctionState(state);
     safetyCounter++;
   }
-  if (state.phase !== 'SOLD' && state.phase !== 'UNSOLD' && state.phase !== 'COMPLETED') {
+  const endPhase = getLivePhase(state);
+  if (
+    endPhase !== 'SOLD' &&
+    endPhase !== 'UNSOLD' &&
+    endPhase !== 'SET_TRANSITION' &&
+    endPhase !== 'COMPLETED'
+  ) {
     finalizeCurrentLot(state);
   }
   return state;
@@ -835,10 +1170,18 @@ export function accelerateAuctionWithAI(
     state.franchises[userCode].isHuman = false;
   }
 
-  while (state.phase !== 'COMPLETED') {
+  while (getLivePhase(state) !== 'COMPLETED') {
+    const phase = getLivePhase(state);
+    if (phase === 'SET_TRANSITION') {
+      confirmSetTransition(state);
+      continue;
+    }
     resolveLotInstantAI(state);
-    if (state.phase === 'SOLD' || state.phase === 'UNSOLD') {
+    const postLotPhase = getLivePhase(state);
+    if (postLotPhase === 'SOLD' || postLotPhase === 'UNSOLD') {
       advanceToNextLot(state);
+    } else if (postLotPhase === 'SET_TRANSITION') {
+      confirmSetTransition(state);
     } else {
       break;
     }
@@ -860,7 +1203,10 @@ export function accelerateAuctionWithAI(
       const eligibleTeams = Object.values(state.franchises)
         .filter((f) => {
           const check = canFranchiseBid(f, p.eligibility.basePriceLakhs, p, state.config, null);
-          return check.allowed && f.squad.length < state.config.minSquadSize;
+          const withinMarqueeCap =
+            p.eligibility.auctionSet !== 'Marquee Set 1' ||
+            p.eligibility.basePriceLakhs <= getFranchiseMarqueeRemainingCapLakhs(f);
+          return check.allowed && withinMarqueeCap && f.squad.length < state.config.minSquadSize;
         })
         .sort((a, b) => a.squad.length - b.squad.length || b.purseRemainingLakhs - a.purseRemainingLakhs);
 

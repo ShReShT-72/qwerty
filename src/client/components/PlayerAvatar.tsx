@@ -33,7 +33,7 @@ export function PlayerAvatar({
 
   const sizeClass =
     size === 'lg'
-      ? 'w-28 h-32 sm:w-36 sm:h-40'
+      ? 'w-20 h-24 sm:w-28 sm:h-32 xl:w-32 xl:h-36'
       : size === 'sm'
         ? 'w-11 h-11'
         : 'w-16 h-18';

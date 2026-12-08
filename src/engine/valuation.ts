@@ -88,6 +88,12 @@ function getSetValuationPolicy(
   const set = eligibility.auctionSet;
 
   if (set === 'Set 1') {
+    if (norm === 'nitish kumar reddy') {
+      return { mode: 'SET_RANGE', minLakhs: 1000, maxLakhs: 1300, urgentMaxLakhs: 1350 };
+    }
+    if (norm === 'sai sudharsan') {
+      return { mode: 'SET_RANGE', minLakhs: 1000, maxLakhs: 1200, urgentMaxLakhs: 1250 };
+    }
     if (player.isOverseas) {
       return { mode: 'SET_RANGE', minLakhs: 450, maxLakhs: 700, urgentMaxLakhs: 750 };
     }
@@ -95,10 +101,16 @@ function getSetValuationPolicy(
   }
 
   if (set === 'Set 2') {
+    if (norm === 'gurnoor brar') {
+      return { mode: 'SET_RANGE', minLakhs: 250, maxLakhs: 400, urgentMaxLakhs: 450 };
+    }
+    if (norm === 'ravi bishnoi') {
+      return { mode: 'SET_RANGE', minLakhs: 500, maxLakhs: 800, urgentMaxLakhs: 850 };
+    }
     if (player.isOverseas) {
       return { mode: 'SET_RANGE', minLakhs: 450, maxLakhs: 700, urgentMaxLakhs: 750 };
     }
-    if (norm === 't natarajan' || norm === 'gurnoor brar' || norm === 'manav suthar') {
+    if (norm === 't natarajan' || norm === 'manav suthar') {
       return { mode: 'SET_RANGE', minLakhs: 450, maxLakhs: 700, urgentMaxLakhs: 750 };
     }
     if (norm === 'vaibhav suryavanshi') {
@@ -159,6 +171,10 @@ function getSetValuationPolicy(
       maxLakhs: 500,
       urgentMaxLakhs: 550
     };
+  }
+
+  if (norm === 'venkatesh iyer') {
+    return { mode: 'SET_RANGE', minLakhs: 600, maxLakhs: 1000, urgentMaxLakhs: 1050 };
   }
 
   if (set !== 'Marquee Set 1') {
@@ -507,6 +523,20 @@ export interface FranchiseWillingnessResult {
   urgencyScore: number;
 }
 
+const MARQUEE_SET_NAME = 'Marquee Set 1';
+const MARQUEE_PURSE_CAP_RATIO = 0.66;
+
+export function getFranchiseMarqueeSpendLakhs(franchise: FranchiseState): number {
+  return franchise.squad
+    .filter((p) => p.auctionSet === MARQUEE_SET_NAME)
+    .reduce((sum, p) => sum + p.purchasePriceLakhs, 0);
+}
+
+export function getFranchiseMarqueeRemainingCapLakhs(franchise: FranchiseState): number {
+  const maxSpendLakhs = Math.floor(franchise.initialPurseLakhs * MARQUEE_PURSE_CAP_RATIO);
+  return Math.max(0, maxSpendLakhs - getFranchiseMarqueeSpendLakhs(franchise));
+}
+
 export function computeFranchiseWillingness(
   franchise: FranchiseState,
   player: AuctionPlayer,
@@ -515,6 +545,19 @@ export function computeFranchiseWillingness(
   config: AuctionConfig,
   seed: number
 ): FranchiseWillingnessResult {
+  const marqueeRemainingCapLakhs =
+    player.eligibility.auctionSet === MARQUEE_SET_NAME
+      ? getFranchiseMarqueeRemainingCapLakhs(franchise)
+      : Infinity;
+
+  if (marqueeRemainingCapLakhs < player.eligibility.basePriceLakhs) {
+    return {
+      willingnessLakhs: 0,
+      fitReasons: ['Exceeds current lot budget allocation'],
+      urgencyScore: 0
+    };
+  }
+
   const info = FRANCHISE_BY_CODE[franchise.code];
   const strategy = info.strategy;
   const fitReasons: string[] = [];
@@ -700,6 +743,17 @@ export function computeFranchiseWillingness(
   const purseStrength = clamp(franchise.purseRemainingLakhs / Math.max(1, leagueAvgPurse), 0.55, 1.45);
   multiplier *= 0.82 + purseStrength * 0.2;
 
+  const captainCount = franchise.squad.filter((p) => p.tacticalTags.includes('Captaincy')).length;
+  if (player.tacticalTags.includes('Captaincy')) {
+    if (captainCount === 0) {
+      multiplier += 0.14;
+      urgencyScore += 1;
+      fitReasons.push('Adds captaincy & leadership option');
+    } else if (captainCount >= 2) {
+      multiplier -= 0.14;
+    }
+  }
+
   const highMarqueeCount = franchise.squad.filter((p) => p.purchasePriceLakhs >= 1800).length;
   if (player.isPremiumMarqueeTier) {
     multiplier *= 0.92 + strategy.starChasing * 0.16;
@@ -746,11 +800,13 @@ export function computeFranchiseWillingness(
   const urgentCeilingLakhs = player.urgentSalaryCapLakhs ?? player.salaryCapLakhs;
   const tierCeilingLakhs = reallyNeedsPlayer ? urgentCeilingLakhs : normalCeilingLakhs;
 
+  const hasElevatedRangeCap = normalCeilingLakhs > 550;
   const isSet5OrLater =
-    player.eligibility.auctionSet === 'Set 5' ||
-    !['Marquee Set 1', 'Set 1', 'Set 2', 'Set 3', 'Set 4'].includes(
-      player.eligibility.auctionSet
-    );
+    !hasElevatedRangeCap &&
+    (player.eligibility.auctionSet === 'Set 5' ||
+      !['Marquee Set 1', 'Set 1', 'Set 2', 'Set 3', 'Set 4'].includes(
+        player.eligibility.auctionSet
+      ));
 
   // Set 5 and all later sets normally clear around base price, stretching up to ₹5.0–5.5 Cr only when a team really needs that player
   if (isSet5OrLater) {
@@ -793,12 +849,21 @@ export function computeFranchiseWillingness(
       ? Math.max(player.eligibility.basePriceLakhs, maxSafePurse * shareRatio)
       : maxSafePurse;
 
-  rawWillingness = Math.min(rawWillingness, maxSafePurse, singlePlayerShareCap, tierCeilingLakhs);
+  rawWillingness = Math.min(
+    rawWillingness,
+    maxSafePurse,
+    singlePlayerShareCap,
+    tierCeilingLakhs,
+    marqueeRemainingCapLakhs
+  );
 
+  const rounded = Math.round(rawWillingness / 5) * 5;
+  const cappedSnapped = Math.min(tierCeilingLakhs, marqueeRemainingCapLakhs, rounded);
   const snapped =
-    rawWillingness < player.eligibility.basePriceLakhs
+    rawWillingness < player.eligibility.basePriceLakhs ||
+    cappedSnapped < player.eligibility.basePriceLakhs
       ? 0
-      : Math.min(tierCeilingLakhs, Math.round(rawWillingness / 5) * 5);
+      : cappedSnapped;
 
   if (fitReasons.length === 0) {
     fitReasons.push(snapped > 0 ? 'Fits squad budget & depth projection' : 'Exceeds target role valuation');

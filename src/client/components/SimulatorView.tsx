@@ -52,7 +52,7 @@ export function SimulatorView() {
           <div>
             <span className="block text-xs font-medium text-slate-300">Auction Format</span>
             <div className="mt-1.5 w-full rounded-lg border border-white/10 bg-[#050811] px-3 py-2.5 text-xs font-semibold text-amber-300">
-              Mega Auction (₹120 Cr / 18–25)
+              Mega Auction (₹120 Cr / 24–25)
             </div>
           </div>
 

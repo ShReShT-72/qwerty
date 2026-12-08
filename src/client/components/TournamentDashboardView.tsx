@@ -5,6 +5,7 @@ import { VENUE_BY_ID } from '../../data/venues.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 import type { FranchiseCode, SeasonSnapshot, TournamentFixture } from '../../shared/types.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface TournamentDashboardViewProps {
   season: SeasonSnapshot;
@@ -18,6 +19,8 @@ interface TournamentDashboardViewProps {
   onOpenStandings: () => void;
   onOpenSetup: () => void;
   onOpenSquadReview: () => void;
+  onSaveGame?: () => void | Promise<void>;
+  savingPortable?: boolean;
 }
 
 function formatDisplayDate(iso: string): string {
@@ -216,7 +219,9 @@ export function TournamentDashboardView({
   onDeleteMatch,
   onOpenStandings,
   onOpenSetup,
-  onOpenSquadReview
+  onOpenSquadReview,
+  onSaveGame,
+  savingPortable = false
 }: TournamentDashboardViewProps) {
   const fixtures = season.fixtures ?? [];
   const leagueFixtures = fixtures.filter((f) => !f.matchType || f.matchType === 'LEAGUE');
@@ -298,6 +303,9 @@ export function TournamentDashboardView({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {onSaveGame && (
+            <SaveGameButton onClick={onSaveGame} busy={savingPortable} label="SAVE GAME" />
+          )}
           <button
             type="button"
             onClick={onOpenSquadReview}

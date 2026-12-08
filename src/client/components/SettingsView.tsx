@@ -230,7 +230,7 @@ export function SettingsView({
           <div className="rounded-xl border border-white/[0.08] bg-[#0B111E] p-6 space-y-3">
             <h2 className="font-display text-2xl font-bold text-white">League Reference Tools</h2>
             <p className="text-xs text-slate-400">
-              Inspect the 518-player Mega Auction registry, 10 IPL stadium pitch profiles, or run 10-AI auction tests.
+              Inspect the 519-player Mega Auction registry, 10 IPL stadium pitch profiles, or run 10-AI auction tests.
             </p>
 
             <div className="space-y-2.5 pt-2">
@@ -241,7 +241,7 @@ export function SettingsView({
               >
                 <span className="inline-flex items-center gap-2">
                   <Database className="h-4 w-4 text-amber-400" />
-                  Player Pool & Career Registry (518 Players)
+                  Player Pool & Career Registry (519 Players)
                 </span>
                 <span className="text-amber-400">Open</span>
               </button>

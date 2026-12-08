@@ -80,7 +80,7 @@ export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
           </p>
         </div>
         <p className="font-mono text-xs font-semibold text-amber-300 tabular-nums shrink-0">
-          ₹120.00 Cr Purse · 18–25 Squad · Max 8 Overseas
+          ₹120.00 Cr Purse · 24–25 Squad · Max 8 Overseas
         </p>
       </section>
 
@@ -231,7 +231,7 @@ export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
                   id="min-squad"
                   type="range"
                   min={12}
-                  max={20}
+                  max={25}
                   step={1}
                   value={config.minSquadSize}
                   onChange={(e) => {
@@ -283,7 +283,7 @@ export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
                   }
                   className="mt-2 w-full rounded-lg border border-white/15 bg-[#050811] px-3 py-2.5 text-xs text-white focus:border-amber-400 focus:outline-none"
                 >
-                  <option value="FULL">Full Auction Pool (518 players · 48 sets)</option>
+                  <option value="FULL">Full Auction Pool (519 players · 48 sets)</option>
                   <option value="STARTERS">Starters & Core Sets (~248 players)</option>
                   <option value="COMPACT">Fast Core Sets (~203 players)</option>
                 </select>

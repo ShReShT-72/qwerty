@@ -49,7 +49,7 @@ export function PlayerDetailModal({ player, onClose }: PlayerDetailModalProps) {
                 {player.name}
               </h2>
               <p className="mt-0.5 text-xs text-slate-300">
-                {player.role} · {player.nationality} ({player.isOverseas ? 'Overseas' : 'Indian'})
+                {player.role} · {player.isOverseas ? 'Overseas' : 'Indian'}
                 {player.age !== null ? ` · Age ${player.age}` : ''}
               </p>
             </div>
