@@ -8,10 +8,17 @@ import {
   Sparkles,
   Thermometer
 } from 'lucide-react';
+import { useState } from 'react';
 import { FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { IPL_VENUES, VENUE_BY_ID } from '../../data/venues.ts';
-import type { SeasonSnapshot, TossDecision, TournamentFixture } from '../../shared/types.ts';
+import type {
+  FranchiseCode,
+  SeasonSnapshot,
+  TossDecision,
+  TournamentFixture
+} from '../../shared/types.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
+import { EditPlayingXIPromptModal } from './MatchReadyView.tsx';
 import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface TossSimulatorViewProps {
@@ -20,7 +27,7 @@ interface TossSimulatorViewProps {
   busy: boolean;
   onConductToss: () => Promise<void>;
   onSubmitTossDecision: (decision: TossDecision) => Promise<void>;
-  onEditPlayingXI: () => Promise<void>;
+  onEditPlayingXI: (franchiseCode?: FranchiseCode) => Promise<void>;
   onProceedToMatchReady: () => void;
   onBackToDashboard: () => void;
   onSaveGame?: () => void | Promise<void>;
@@ -39,6 +46,7 @@ export function TossSimulatorView({
   onSaveGame,
   savingPortable = false
 }: TossSimulatorViewProps) {
+  const [showEditPrompt, setShowEditPrompt] = useState(false);
   const prep = fixture.preparation;
   const homeTeam = season.franchises[fixture.homeFranchise];
   const awayTeam = season.franchises[fixture.awayFranchise];
@@ -92,8 +100,8 @@ export function TossSimulatorView({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void onEditPlayingXI()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B111E] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer"
+            onClick={() => setShowEditPrompt(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B111E] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Edit3 className="h-3.5 w-3.5" />
             Edit Playing XI
@@ -287,6 +295,18 @@ export function TossSimulatorView({
           )}
         </section>
       )}
+
+      <EditPlayingXIPromptModal
+        open={showEditPrompt}
+        season={season}
+        fixture={fixture}
+        busy={busy}
+        onSelectFranchise={(code) => {
+          setShowEditPrompt(false);
+          void onEditPlayingXI(code);
+        }}
+        onClose={() => setShowEditPrompt(false)}
+      />
     </div>
   );
 }

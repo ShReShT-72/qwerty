@@ -19,7 +19,8 @@ import { FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { IPL_VENUES, VENUE_BY_ID } from '../../data/venues.ts';
 import {
   formatOversFromBalls,
-  getImpactSwapOptions
+  getImpactSwapOptions,
+  recommendImpactSubstitution
 } from '../../engine/cricketMatchEngine.ts';
 import {
   getPlayerBattingRating,
@@ -27,6 +28,8 @@ import {
   isSpinBowlerProfile
 } from '../../engine/matchPrepEngine.ts';
 import type {
+  FranchiseCode,
+  ImpactSubstitutionRecord,
   InningsScorecard,
   SeasonSnapshot,
   TournamentFixture,
@@ -385,6 +388,26 @@ export function LiveMatchCentreView({
     : [];
   const activeRepObj = validReplacePlayers.find((r) => r.playerId === selectedReplaceId);
 
+  const manualImpactRec =
+    manualImpactControlActive && !usedManualImpact && controlledCode && persistentImpactOpts?.canUse
+      ? recommendImpactSubstitution(matchState, season, fixture, controlledCode)
+      : null;
+
+  const pendingImpactRec =
+    pd?.type === 'IMPACT_PLAYER_DECISION' && impactOpts?.canUse
+      ? recommendImpactSubstitution(matchState, season, fixture, pd.teamCode)
+      : null;
+
+  const resolveSquadPlayerRole = (franchiseCode: FranchiseCode, playerId: string): string => {
+    const p = season.franchises[franchiseCode]?.squad.find((sp) => sp.playerId === playerId);
+    return p?.role ?? 'Squad Player';
+  };
+
+  const activeImpactRecords: ImpactSubstitutionRecord[] = [
+    matchState.impactSubUsed.home,
+    matchState.impactSubUsed.away
+  ].filter((rec): rec is ImpactSubstitutionRecord => Boolean(rec));
+
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-7 sm:px-6 space-y-6">
       {/* Top Broadcast Header */}
@@ -663,31 +686,69 @@ export function LiveMatchCentreView({
       )}
 
       {matchState.phase === 'INNINGS_BREAK' && (
-        <section className="rounded-xl border border-amber-400/40 bg-amber-500/[0.08] p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="font-mono text-xs font-bold tracking-widest text-amber-300">
-              INNINGS BREAK
-            </p>
-            <h2 className="mt-1 font-display text-3xl font-extrabold text-white">
-              {inn1.battingFranchise} posted {inn1.runs}/{inn1.wickets} ({formatOversFromBalls(inn1.legalBalls)} ov)
-            </h2>
-            <p className="mt-1 text-xs text-slate-200">
-              {inn1.bowlingFranchise} require <strong className="text-amber-300">{inn1.runs + 1}</strong> runs to win at{' '}
-              <span className="font-mono">
-                {((inn1.runs + 1) / (inn1.maxBalls / 6)).toFixed(2)} RPO
-              </span>
-              .
-            </p>
+        <section className="rounded-xl border border-amber-400/40 bg-amber-500/[0.08] p-6 space-y-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="font-mono text-xs font-bold tracking-widest text-amber-300">
+                INNINGS BREAK
+              </p>
+              <h2 className="mt-1 font-display text-3xl font-extrabold text-white">
+                {inn1.battingFranchise} posted {inn1.runs}/{inn1.wickets} ({formatOversFromBalls(inn1.legalBalls)} ov)
+              </h2>
+              <p className="mt-1 text-xs text-slate-200">
+                {inn1.bowlingFranchise} require <strong className="text-amber-300">{inn1.runs + 1}</strong> runs to win at{' '}
+                <span className="font-mono">
+                  {((inn1.runs + 1) / (inn1.maxBalls / 6)).toFixed(2)} RPO
+                </span>
+                .
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {manualImpactControlActive && !usedManualImpact && persistentImpactOpts?.canUse && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void onOpenImpactWindow()}
+                  className="inline-flex items-center gap-2 rounded-lg border border-purple-400/50 bg-purple-500/20 px-4 py-3 text-xs font-extrabold text-purple-100 hover:bg-purple-500/30 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="h-4 w-4 text-purple-300" />
+                  <span>Use Impact Player</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void onSubmitDecision({ type: 'START_SECOND_INNINGS' })}
+                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-6 py-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Start 2nd Innings Chase</span>
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void onSubmitDecision({ type: 'START_SECOND_INNINGS' })}
-            className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-6 py-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 disabled:opacity-50 shrink-0 cursor-pointer"
-          >
-            <Play className="h-4 w-4 fill-current" />
-            <span>Start 2nd Innings Chase</span>
-          </button>
+
+          {manualImpactControlActive && !usedManualImpact && manualImpactRec && (
+            <div className="border-t border-white/[0.1] pt-3.5 text-xs space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-purple-300">
+                  Recommended Strategy · {controlledCode} ({manualImpactRec.nextInningsRole === 'BAT' ? 'Batting 2nd' : 'Bowling 2nd'})
+                </p>
+                {manualImpactRec.usedPrimaryImpactPlayer && (
+                  <span className="text-[11px] font-medium text-amber-300">
+                    Primary Impact Player
+                  </span>
+                )}
+              </div>
+              <p className="text-slate-200">
+                <span className="text-slate-400">Incoming:</span>{' '}
+                <strong className="text-white">{manualImpactRec.subIn.name}</strong> ({manualImpactRec.subIn.role})
+                <span className="mx-2 text-slate-600">·</span>
+                <span className="text-slate-400">Outgoing:</span>{' '}
+                <strong className="text-white">{manualImpactRec.replace.name}</strong> ({manualImpactRec.replace.role})
+              </p>
+              <p className="text-slate-400">{manualImpactRec.reason}</p>
+            </div>
+          )}
         </section>
       )}
 
@@ -821,6 +882,37 @@ export function LiveMatchCentreView({
                 Cancel & Resume Match
               </button>
             </div>
+
+            {pendingImpactRec && (
+              <div className="border-y border-white/[0.1] py-3.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-xs">
+                <div className="space-y-1">
+                  <p className="font-semibold text-amber-300">
+                    Recommended Impact Strategy ({pendingImpactRec.nextInningsRole === 'BAT' ? 'Batting' : 'Bowling'})
+                    {pendingImpactRec.usedPrimaryImpactPlayer ? ' · Primary Impact Player' : ''}
+                  </p>
+                  <p className="text-slate-200">
+                    <span className="text-slate-400">Incoming:</span>{' '}
+                    <strong className="text-white">{pendingImpactRec.subIn.name}</strong> ({pendingImpactRec.subIn.role})
+                    <span className="mx-2 text-slate-600">·</span>
+                    <span className="text-slate-400">Outgoing:</span>{' '}
+                    <strong className="text-white">{pendingImpactRec.replace.name}</strong> ({pendingImpactRec.replace.role})
+                  </p>
+                  <p className="text-slate-400">{pendingImpactRec.reason}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setSelectedImpactSubId(pendingImpactRec.subIn.playerId);
+                    setSelectedReplaceId(pendingImpactRec.replace.playerId);
+                    setImpactConfirmStep(true);
+                  }}
+                  className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-4 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Select Recommended Swap
+                </button>
+              </div>
+            )}
 
             {!impactConfirmStep || !activeSubObj || !activeRepObj ? (
               <>
@@ -1042,24 +1134,73 @@ export function LiveMatchCentreView({
               <p className="text-xs text-slate-400">Awaiting bowler selection for the next over.</p>
             )}
           </div>
-          {(matchState.impactSubUsed.home || matchState.impactSubUsed.away) && (
-            <div className="text-[11px] text-purple-300 space-y-0.5">
-              {matchState.impactSubUsed.home && (
-                <p>
+          {activeImpactRecords.length > 0 && (
+            <div className="text-[11px] text-purple-300 space-y-1">
+              {activeImpactRecords.map((rec) => (
+                <p key={rec.franchiseCode}>
                   <Flame className="inline h-3 w-3 mr-1" />
-                  {matchState.impactSubUsed.home.franchiseCode} Impact Sub: {matchState.impactSubUsed.home.subInPlayerName} (for {matchState.impactSubUsed.home.replacedPlayerName})
+                  {rec.franchiseCode} Impact Sub: {rec.subInPlayerName} (for {rec.replacedPlayerName})
                 </p>
-              )}
-              {matchState.impactSubUsed.away && (
-                <p>
-                  <Flame className="inline h-3 w-3 mr-1" />
-                  {matchState.impactSubUsed.away.franchiseCode} Impact Sub: {matchState.impactSubUsed.away.subInPlayerName} (for {matchState.impactSubUsed.away.replacedPlayerName})
-                </p>
-              )}
+              ))}
             </div>
           )}
         </div>
       </section>
+
+      {activeImpactRecords.length > 0 && (
+        <section
+          aria-label="Impact Player Substitutions"
+          className="rounded-xl border border-white/[0.08] bg-[#0B111E] p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between text-xs border-b border-white/[0.08] pb-3">
+            <span className="font-semibold text-purple-300">Impact Player Substitutions</span>
+            <span className="text-slate-400 font-mono tabular-nums">
+              {activeImpactRecords.length} activated
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:divide-x divide-white/[0.08] text-xs">
+            {activeImpactRecords.map((rec, idx) => {
+              const incomingRole =
+                rec.subInRole ?? resolveSquadPlayerRole(rec.franchiseCode, rec.subInPlayerId);
+              const outgoingRole =
+                rec.replacedRole ?? resolveSquadPlayerRole(rec.franchiseCode, rec.replacedPlayerId);
+              return (
+                <div
+                  key={rec.franchiseCode}
+                  className={`space-y-2 ${idx > 0 ? 'md:pl-4 pt-3 md:pt-0 border-t md:border-t-0 border-white/[0.08]' : ''}`}
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                    <span className="font-semibold text-white">{rec.franchiseCode}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{rec.inningsNumber === 2 ? '2nd Innings' : '1st Innings'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">Over {rec.overText}</span>
+                    {rec.usedPrimaryImpactPlayer && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-amber-300 font-medium">Primary Impact Player</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <p className="text-[11px] text-emerald-400">Incoming Player</p>
+                      <p className="font-semibold text-white">{rec.subInPlayerName}</p>
+                      <p className="text-[11px] text-slate-400">{incomingRole}</p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-red-300">Outgoing Player</p>
+                      <p className="font-semibold text-white">{rec.replacedPlayerName}</p>
+                      <p className="text-[11px] text-slate-400">{outgoingRole}</p>
+                    </div>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-300">{rec.reason}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Tabs: Live Commentary / Full Scorecards / Match Intel */}
       <div className="space-y-4">

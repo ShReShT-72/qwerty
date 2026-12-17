@@ -17,10 +17,13 @@ import { formatLakhs } from '../../engine/rules.ts';
 import { formatRelativeSaveTime } from '../portableSaveClient.ts';
 import { SaveGameButton } from './PortableSaveModals.tsx';
 
+import type { CatalogSummary } from '../api.ts';
+
 interface HomeViewProps {
   savedAuctions: SavedAuctionMeta[];
   savedSeasons: SavedSeasonMeta[];
   loadingSaves: boolean;
+  catalogSummary?: CatalogSummary | null;
   onStartNew: () => void;
   onOpenNewGameModal?: () => void;
   onOpenRestoreModal?: () => void;
@@ -48,6 +51,7 @@ export function HomeView({
   savedAuctions,
   savedSeasons,
   loadingSaves,
+  catalogSummary,
   onStartNew,
   onOpenNewGameModal,
   onOpenRestoreModal,
@@ -442,8 +446,12 @@ export function HomeView({
             onClick={onOpenPlayerPool}
             className="py-6 sm:px-6 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
           >
-            <p className="font-mono text-3xl font-bold text-white">519 Players</p>
-            <p className="mt-1.5 text-sm font-semibold text-amber-400">48 Ordered Auction Sets →</p>
+            <p className="font-mono text-3xl font-bold text-white">
+              {catalogSummary ? `${catalogSummary.totalPlayers} Players` : 'Full Auction Pool'}
+            </p>
+            <p className="mt-1.5 text-sm font-semibold text-amber-400">
+              {catalogSummary ? `${catalogSummary.totalSets} Ordered Auction Sets →` : 'Ordered Auction Sets →'}
+            </p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
               Explore the complete Mega Auction player pool, fair values, ICC T20I rankings, and base prices.
             </p>

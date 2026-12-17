@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { AuctionResultsReport, FranchiseCode } from '../../shared/types.ts';
 import { FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { formatLakhs } from '../../engine/rules.ts';
+import { getSquadRoleCounts } from '../../engine/squadOptimizer.ts';
 
 interface ResultsViewProps {
   report: AuctionResultsReport;
@@ -24,6 +25,7 @@ export function ResultsView({
   const activeSummary =
     report.franchiseSummaries.find((f) => f.code === selectedTeam) ??
     report.franchiseSummaries[0];
+  const activeCounts = activeSummary ? getSquadRoleCounts(activeSummary.squad) : null;
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:py-10 space-y-8">
@@ -112,7 +114,7 @@ export function ResultsView({
                 <th className="px-4 py-3 font-medium">Franchise</th>
                 <th className="px-4 py-3 text-right font-medium">Squad</th>
                 <th className="px-4 py-3 text-right font-medium">IND / OS</th>
-                <th className="px-4 py-3 text-right font-medium">WK / Pace / Spin / AR</th>
+                <th className="px-4 py-3 text-right font-medium">WK / Bat / AR / Pace / Spin</th>
                 <th className="px-4 py-3 text-right font-medium">Total Spent</th>
                 <th className="px-4 py-3 text-right font-medium">Purse Left</th>
                 <th className="px-4 py-3 text-right font-medium">Balance</th>
@@ -122,6 +124,7 @@ export function ResultsView({
               {report.franchiseSummaries.map((f) => {
                 const isUser = userFranchise === f.code;
                 const isSelected = selectedTeam === f.code;
+                const rc = getSquadRoleCounts(f.squad);
                 return (
                   <tr
                     key={f.code}
@@ -150,8 +153,8 @@ export function ResultsView({
                       {f.indianCount} / {f.overseasCount}
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-slate-300 tabular-nums">
-                      {f.analysis.wicketkeepers} / {f.analysis.paceBowlers} /{' '}
-                      {f.analysis.spinBowlers} / {f.analysis.allRounders}
+                      {rc.wicketkeepers} / {rc.batters} / {rc.allRounders} /{' '}
+                      {rc.purePaceBowlers} / {rc.pureSpinBowlers}
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-white tabular-nums">
                       {formatLakhs(f.totalSpentLakhs)}
@@ -256,6 +259,16 @@ export function ResultsView({
                   <p className="font-mono text-sm font-semibold text-white tabular-nums">
                     {activeSummary.analysis.openers} / {activeSummary.analysis.middleOrder} /{' '}
                     {activeSummary.analysis.finishers}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-400">WK / Bat / AR / Bowl</p>
+                  <p className="font-mono text-sm font-semibold text-white tabular-nums">
+                    {activeCounts?.wicketkeepers ?? activeSummary.analysis.wicketkeepers} /{' '}
+                    {activeCounts?.batters ?? 0} /{' '}
+                    {activeCounts?.allRounders ?? activeSummary.analysis.allRounders} /{' '}
+                    {activeCounts?.specialistBowlers ??
+                      activeSummary.analysis.paceBowlers + activeSummary.analysis.spinBowlers}
                   </p>
                 </div>
                 <div>

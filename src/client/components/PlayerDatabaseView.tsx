@@ -1,6 +1,7 @@
 import { Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { AuctionPlayer, DataOrigin, PlayingRole } from '../../shared/types.ts';
+import { getDynamicPlayerAge } from '../../shared/playerProfileUtils.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 import { api } from '../api.ts';
 import { PlayerDetailModal } from './PlayerDetailModal.tsx';
@@ -60,8 +61,17 @@ export function PlayerDatabaseView() {
         const hit =
           p.name.toLowerCase().includes(q) ||
           p.nationality.toLowerCase().includes(q) ||
+          p.role.toLowerCase().includes(q) ||
+          p.battingStyle.toLowerCase().includes(q) ||
+          p.bowlingStyle.toLowerCase().includes(q) ||
+          p.tacticalTags.some((tag) => tag.toLowerCase().includes(q)) ||
           p.eligibility.auctionSet.toLowerCase().includes(q) ||
-          p.iplFranchiseHistory.some((team) => team.toLowerCase().includes(q));
+          p.iplFranchiseHistory.some((team) => team.toLowerCase().includes(q)) ||
+          (p.iplFranchiseStints ?? []).some(
+            (st) =>
+              st.franchiseCode.toLowerCase().includes(q) ||
+              st.franchiseName.toLowerCase().includes(q)
+          );
         if (!hit) return false;
       }
       return true;
@@ -172,15 +182,19 @@ export function PlayerDatabaseView() {
                         {p.nationality}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-slate-300 tabular-nums">
-                        {p.age ?? '—'}
+                        {getDynamicPlayerAge(p) ?? '—'}
                       </td>
                       <td className="px-4 py-3 text-slate-200 whitespace-nowrap">
                         {p.role}
                       </td>
                       <td className="px-4 py-3 font-mono text-slate-300 whitespace-nowrap">
-                        {p.iplFranchiseHistory.length > 0
-                          ? p.iplFranchiseHistory.join(', ')
-                          : '—'}
+                        {(p.iplFranchiseStints ?? []).length > 0
+                          ? Array.from(
+                              new Set((p.iplFranchiseStints ?? []).map((s) => s.franchiseCode))
+                            ).join(', ')
+                          : p.iplFranchiseHistory.length > 0
+                            ? p.iplFranchiseHistory.join(', ')
+                            : '—'}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-slate-300 tabular-nums whitespace-nowrap">
                         {formatLakhs(p.eligibility.basePriceLakhs)}

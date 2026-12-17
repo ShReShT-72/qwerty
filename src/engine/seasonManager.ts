@@ -22,7 +22,12 @@ import type {
 import { FRANCHISES, FRANCHISE_BY_CODE } from '../data/franchises.ts';
 import { PLAYER_BY_ID } from '../data/players.ts';
 import { IPL_VENUES, VENUE_BY_ID } from '../data/venues.ts';
-import { analyzeSquad } from './squadOptimizer.ts';
+import {
+  analyzeSquad,
+  getMandatoryRoleGaps,
+  getSquadCompositionRequirements,
+  getSquadRoleCounts
+} from './squadOptimizer.ts';
 import { buildAuctionResultsReport } from './auctionEngine.ts';
 import {
   advanceLiveMatch,
@@ -125,13 +130,17 @@ function emptyCareerStats(): PlayerStats {
 export function evaluateSeasonCompliance(
   franchises: Record<FranchiseCode, SeasonFranchiseSnapshot>,
   minSquadSize: number,
-  maxOverseas: number
+  maxOverseas: number,
+  maxSquadSize: number = 25
 ): SquadComplianceIssue[] {
   const issues: SquadComplianceIssue[] = [];
 
   for (const f of FRANCHISES) {
     const team = franchises[f.code];
     if (!team) continue;
+
+    const reqs = getSquadCompositionRequirements(f.code, { minSquadSize, maxSquadSize });
+    const counts = getSquadRoleCounts(team.squad);
 
     if (team.squad.length < minSquadSize) {
       issues.push({
@@ -151,23 +160,54 @@ export function evaluateSeasonCompliance(
       });
     }
 
-    if (team.analysis.wicketkeepers < 1) {
+    if (counts.wicketkeepers < reqs.minWicketkeepers) {
       issues.push({
         franchiseCode: f.code,
-        severity: 'WARNING',
+        severity: 'ERROR',
         code: 'NO_WICKETKEEPER',
-        message: `${f.code} has no specialist wicketkeeper in the squad.`
+        message: `${f.code} has ${counts.wicketkeepers} wicketkeeper(s) (${reqs.minWicketkeepers} required).`
       });
     }
 
     const bowlingOptions =
       team.analysis.paceBowlers + team.analysis.spinBowlers + team.analysis.allRounders;
-    if (bowlingOptions < 5) {
+    if (
+      bowlingOptions < 5 ||
+      counts.specialistBowlers < reqs.minSpecialistBowlers ||
+      counts.purePaceBowlers < reqs.minPaceBowlers ||
+      counts.pureSpinBowlers < reqs.minSpinBowlers
+    ) {
+      const bowlParts: string[] = [];
+      if (counts.specialistBowlers < reqs.minSpecialistBowlers) {
+        bowlParts.push(`${counts.specialistBowlers}/${reqs.minSpecialistBowlers} specialist bowlers`);
+      }
+      if (counts.purePaceBowlers < reqs.minPaceBowlers) {
+        bowlParts.push(`${counts.purePaceBowlers}/${reqs.minPaceBowlers} pace`);
+      }
+      if (counts.pureSpinBowlers < reqs.minSpinBowlers) {
+        bowlParts.push(`${counts.pureSpinBowlers}/${reqs.minSpinBowlers} spin`);
+      }
       issues.push({
         franchiseCode: f.code,
-        severity: 'WARNING',
+        severity: 'ERROR',
         code: 'LOW_BOWLERS',
-        message: `${f.code} has only ${bowlingOptions} bowling/all-round options (recommended at least 5).`
+        message: `${f.code} bowling depth shortfall (${bowlParts.join(', ') || `${counts.specialistBowlers} specialist bowlers`}).`
+      });
+    }
+
+    if (counts.batters < reqs.minBatters || counts.allRounders < reqs.minAllRounders) {
+      const parts: string[] = [];
+      if (counts.batters < reqs.minBatters) {
+        parts.push(`${counts.batters}/${reqs.minBatters} batters`);
+      }
+      if (counts.allRounders < reqs.minAllRounders) {
+        parts.push(`${counts.allRounders}/${reqs.minAllRounders} all-rounders`);
+      }
+      issues.push({
+        franchiseCode: f.code,
+        severity: 'ERROR',
+        code: 'ROLE_IMBALANCE',
+        message: `${f.code} squad role mix shortfall (${parts.join(', ')}).`
       });
     }
   }
@@ -195,7 +235,10 @@ export function buildSeasonSnapshotFromAuction(
         ...acq,
         battingStyle: profile?.battingStyle ?? 'Right-hand bat',
         bowlingStyle: profile?.bowlingStyle ?? 'Does not bowl',
+        dateOfBirth: profile?.dateOfBirth ?? null,
         age: profile?.age ?? null,
+        iplFranchiseHistory: profile?.iplFranchiseHistory ?? [],
+        iplFranchiseStints: profile?.iplFranchiseStints ?? [],
         attributes: profile?.attributes ?? {
           powerHitting: 68,
           anchoring: 68,
@@ -209,6 +252,8 @@ export function buildSeasonSnapshotFromAuction(
           recentForm: 72
         },
         careerStats: profile ? { ...profile.stats } : emptyCareerStats(),
+        formatStats: profile?.formatStats ?? null,
+        profileAuditStatus: profile?.profileAuditStatus ?? 'REVIEW_REQUIRED',
         seasonStats: emptySeasonStats(),
         isAvailable: true
       };
@@ -238,7 +283,8 @@ export function buildSeasonSnapshotFromAuction(
   const complianceIssues = evaluateSeasonCompliance(
     franchises,
     auctionState.config.minSquadSize,
-    auctionState.config.maxOverseas
+    auctionState.config.maxOverseas,
+    auctionState.config.maxSquadSize
   );
 
   return {
@@ -273,13 +319,13 @@ export function ensureSeasonSchedule(
   season: SeasonSnapshot,
   forceReset = false
 ): { season: SeasonSnapshot; reused: boolean } {
+  if (season.fixtures.length > 0 && !forceReset) {
+    return { season, reused: true };
+  }
+
   const blocking = season.complianceIssues.filter((i) => i.severity === 'ERROR');
   if (blocking.length > 0) {
     throw new Error('Resolve all squad compliance errors before generating tournament fixtures.');
-  }
-
-  if (season.fixtures.length > 0 && !forceReset) {
-    return { season, reused: true };
   }
 
   const seedOffset = forceReset ? Math.floor(Date.now() % 100000) : 0;
@@ -325,6 +371,31 @@ export function signUnsoldPlayerToSeasonFranchise(
     throw new Error(`${team.code} has reached its overseas quota (${season.auctionConfig.maxOverseas}).`);
   }
 
+  const {
+    reqs,
+    counts,
+    totalMandatoryGaps,
+    missingRoleLabels,
+    doesRoleFillGap
+  } = getMandatoryRoleGaps(team.code, team.squad, season.auctionConfig);
+  if (profile.role === 'Wicketkeeper Batter' && counts.wicketkeepers >= reqs.maxPreferredWicketkeepers) {
+    throw new Error(
+      `${team.code} already has ${counts.wicketkeepers} wicketkeepers (${reqs.maxPreferredWicketkeepers} required).`
+    );
+  }
+  if (totalMandatoryGaps > 0) {
+    const slotsRemainingInMaxAfter = Math.max(
+      0,
+      season.auctionConfig.maxSquadSize - (counts.totalPlayers + 1)
+    );
+    const gapsRemainingAfter = totalMandatoryGaps - (doesRoleFillGap(profile.role) ? 1 : 0);
+    if (slotsRemainingInMaxAfter < gapsRemainingAfter) {
+      throw new Error(
+        `${team.code} must reserve remaining squad slots for required team mix (needs ${missingRoleLabels.join(', ')}).`
+      );
+    }
+  }
+
   const priceLakhs = Math.min(profile.defaultBasePriceLakhs, Math.max(30, team.purseRemainingLakhs));
   if (team.purseRemainingLakhs < priceLakhs) {
     throw new Error(`${team.code} does not have enough remaining purse for this signing.`);
@@ -346,9 +417,14 @@ export function signUnsoldPlayerToSeasonFranchise(
     auctionSet: 'Supplementary Draft',
     battingStyle: profile.battingStyle,
     bowlingStyle: profile.bowlingStyle,
+    dateOfBirth: profile.dateOfBirth ?? null,
     age: profile.age,
+    iplFranchiseHistory: profile.iplFranchiseHistory,
+    iplFranchiseStints: profile.iplFranchiseStints ?? [],
     attributes: profile.attributes,
     careerStats: { ...profile.stats },
+    formatStats: profile.formatStats ?? null,
+    profileAuditStatus: profile.profileAuditStatus ?? 'REVIEW_REQUIRED',
     seasonStats: emptySeasonStats(),
     isAvailable: true
   };
@@ -362,7 +438,8 @@ export function signUnsoldPlayerToSeasonFranchise(
   season.complianceIssues = evaluateSeasonCompliance(
     season.franchises,
     season.auctionConfig.minSquadSize,
-    season.auctionConfig.maxOverseas
+    season.auctionConfig.maxOverseas,
+    season.auctionConfig.maxSquadSize
   );
   season.updatedAt = new Date().toISOString();
   return season;
@@ -374,50 +451,89 @@ export function autoResolveSeasonCompliance(
 ): SeasonSnapshot {
   const codes = targetFranchise ? [targetFranchise] : FRANCHISES.map((f) => f.code);
 
+  const pickBestUnsoldForRole = (
+    team: SeasonFranchiseSnapshot,
+    predicate: (p: NonNullable<(typeof PLAYER_BY_ID)[string]>) => boolean
+  ): string | undefined => {
+    const candidates = season.unsoldPoolIds.filter((pid) => {
+      const p = PLAYER_BY_ID[pid];
+      if (!p || !predicate(p)) return false;
+      if (p.isOverseas && team.analysis.overseasCount >= season.auctionConfig.maxOverseas) return false;
+      return team.purseRemainingLakhs >= 30;
+    });
+    if (candidates.length === 0) return undefined;
+    candidates.sort((idA, idB) => {
+      const a = PLAYER_BY_ID[idA]!;
+      const b = PLAYER_BY_ID[idB]!;
+      if (a.isOverseas !== b.isOverseas) return a.isOverseas ? 1 : -1;
+      return a.defaultBasePriceLakhs - b.defaultBasePriceLakhs;
+    });
+    return candidates[0];
+  };
+
   for (const code of codes) {
     const team = season.franchises[code];
     if (!team) continue;
 
-    // 1. Ensure at least 1 wicketkeeper if missing
-    if (team.analysis.wicketkeepers < 1 && team.squad.length < season.auctionConfig.maxSquadSize) {
-      const wkId = season.unsoldPoolIds.find((pid) => {
-        const p = PLAYER_BY_ID[pid];
-        if (!p || p.role !== 'Wicketkeeper Batter') return false;
-        if (p.isOverseas && team.analysis.overseasCount >= season.auctionConfig.maxOverseas) return false;
-        return team.purseRemainingLakhs >= Math.min(p.defaultBasePriceLakhs, 30);
-      });
-      if (wkId) {
-        signUnsoldPlayerToSeasonFranchise(season, code, wkId);
-      }
-    }
+    const reqs = getSquadCompositionRequirements(code, season.auctionConfig);
 
-    // 2. Fill remaining minimum squad slots up to minSquadSize prioritizing budget-friendly & domestic depth
+    // 1. Ensure 3 wicketkeepers if missing
     while (
-      team.squad.length < season.auctionConfig.minSquadSize &&
+      team.analysis.wicketkeepers < reqs.minWicketkeepers &&
+      team.squad.length < season.auctionConfig.maxSquadSize &&
       season.unsoldPoolIds.length > 0 &&
       team.purseRemainingLakhs >= 30
     ) {
-      const needBowlers =
-        team.analysis.paceBowlers + team.analysis.spinBowlers + team.analysis.allRounders < 5;
+      const wkId = pickBestUnsoldForRole(team, (p) => p.role === 'Wicketkeeper Batter');
+      if (!wkId) break;
+      signUnsoldPlayerToSeasonFranchise(season, code, wkId);
+    }
 
-      const candidateId =
-        season.unsoldPoolIds.find((pid) => {
-          const p = PLAYER_BY_ID[pid];
-          if (!p) return false;
-          if (p.isOverseas && team.analysis.overseasCount >= season.auctionConfig.maxOverseas) return false;
-          const cost = Math.min(p.defaultBasePriceLakhs, Math.max(30, team.purseRemainingLakhs));
-          if (team.purseRemainingLakhs < cost) return false;
-          if (needBowlers) {
-            return p.role === 'Fast Bowler' || p.role === 'Spin Bowler' || p.role === 'Bowling All-rounder';
-          }
-          return true;
-        }) ??
-        season.unsoldPoolIds.find((pid) => {
-          const p = PLAYER_BY_ID[pid];
-          if (!p) return false;
-          if (p.isOverseas && team.analysis.overseasCount >= season.auctionConfig.maxOverseas) return false;
-          return team.purseRemainingLakhs >= 30;
-        });
+    // 2. Fill remaining minimum squad slots and open role balance gaps up to minSquadSize (or maxSquadSize for missing core roles)
+    while (
+      season.unsoldPoolIds.length > 0 &&
+      team.purseRemainingLakhs >= 30 &&
+      team.squad.length < season.auctionConfig.maxSquadSize
+    ) {
+      const counts = getSquadRoleCounts(team.squad);
+      const belowMinSquad = team.squad.length < season.auctionConfig.minSquadSize;
+      const needPace = counts.purePaceBowlers < reqs.minPaceBowlers;
+      const needSpin = counts.pureSpinBowlers < reqs.minSpinBowlers;
+      const needBowlers = counts.specialistBowlers < reqs.minSpecialistBowlers;
+      const needAllRounders = counts.allRounders < reqs.minAllRounders;
+      const needBatters = counts.batters < reqs.minBatters;
+      const hasRoleGap = needPace || needSpin || needBowlers || needAllRounders || needBatters;
+
+      if (!belowMinSquad && !hasRoleGap) break;
+
+      let candidateId: string | undefined;
+      if (needPace) {
+        candidateId = pickBestUnsoldForRole(team, (p) => p.role === 'Fast Bowler');
+      }
+      if (!candidateId && needSpin) {
+        candidateId = pickBestUnsoldForRole(team, (p) => p.role === 'Spin Bowler');
+      }
+      if (!candidateId && needBowlers) {
+        candidateId = pickBestUnsoldForRole(
+          team,
+          (p) => p.role === 'Fast Bowler' || p.role === 'Spin Bowler'
+        );
+      }
+      if (!candidateId && needAllRounders) {
+        candidateId = pickBestUnsoldForRole(
+          team,
+          (p) => p.role === 'Batting All-rounder' || p.role === 'Bowling All-rounder'
+        );
+      }
+      if (!candidateId && needBatters) {
+        candidateId = pickBestUnsoldForRole(team, (p) => p.role === 'Batter');
+      }
+      if (!candidateId && belowMinSquad) {
+        candidateId = pickBestUnsoldForRole(team, (p) => p.role !== 'Wicketkeeper Batter');
+      }
+      if (!candidateId && belowMinSquad) {
+        candidateId = pickBestUnsoldForRole(team, () => true);
+      }
 
       if (!candidateId) break;
       signUnsoldPlayerToSeasonFranchise(season, code, candidateId);
@@ -427,7 +543,8 @@ export function autoResolveSeasonCompliance(
   season.complianceIssues = evaluateSeasonCompliance(
     season.franchises,
     season.auctionConfig.minSquadSize,
-    season.auctionConfig.maxOverseas
+    season.auctionConfig.maxOverseas,
+    season.auctionConfig.maxSquadSize
   );
   season.updatedAt = new Date().toISOString();
   return season;
@@ -693,6 +810,7 @@ export function updateMatchSelectionForSeason(
   season: SeasonSnapshot,
   fixtureId: string,
   payload: {
+    franchiseCode?: FranchiseCode;
     selection?: Partial<TeamMatchSelection>;
     confirm?: boolean;
     copyFromPrevious?: boolean;
@@ -715,7 +833,7 @@ export function updateMatchSelectionForSeason(
   const venue = VENUE_BY_ID[fixture.venueId] ?? IPL_VENUES[0];
   const ctrl = resolveControlledFranchise(fixture, homeTeam, awayTeam);
 
-  // Identify target team (use fixture's controlledFranchise first, or explicit selection franchiseCode)
+  // Identify target team (explicit payload franchiseCode first, then selection.franchiseCode, then controlled team)
   let side: 'home' | 'away' =
     ctrl.controlledFranchise === fixture.awayFranchise
       ? 'away'
@@ -727,13 +845,14 @@ export function updateMatchSelectionForSeason(
             ? 'away'
             : 'home';
 
-  if (payload.selection?.franchiseCode) {
-    if (payload.selection.franchiseCode === fixture.homeFranchise) {
+  const requestedCode = payload.franchiseCode ?? payload.selection?.franchiseCode;
+  if (requestedCode) {
+    if (requestedCode === fixture.homeFranchise) {
       side = 'home';
-    } else if (payload.selection.franchiseCode === fixture.awayFranchise) {
+    } else if (requestedCode === fixture.awayFranchise) {
       side = 'away';
     } else {
-      throw new Error(`Franchise ${payload.selection.franchiseCode} is not participating in this fixture.`);
+      throw new Error(`Franchise ${requestedCode} is not participating in this fixture.`);
     }
   }
 
@@ -810,7 +929,9 @@ export function updateMatchSelectionForSeason(
       impactPlayerCandidateIds,
       primaryImpactPlayerId,
       isConfirmed: false,
-      selectionReasoning: raw.selectionReasoning ?? currentSelection.selectionReasoning
+      selectionReasoning:
+        raw.selectionReasoning ??
+        (!isSideHuman ? 'Custom opponent lineup configured manually.' : currentSelection.selectionReasoning)
     };
   }
 
@@ -877,7 +998,8 @@ export function updateMatchSelectionForSeason(
 
 export function reopenMatchSelectionForSeason(
   season: SeasonSnapshot,
-  fixtureId: string
+  fixtureId: string,
+  targetFranchiseCode?: FranchiseCode
 ): TournamentFixture {
   const { fixture } = prepareMatchForSeason(season, fixtureId);
   const prep = fixture.preparation!;
@@ -885,8 +1007,19 @@ export function reopenMatchSelectionForSeason(
     throw new Error('Cannot reopen Playing XI after match start.');
   }
 
-  if (prep.homeSelection.isHuman) prep.homeSelection.isConfirmed = false;
-  if (prep.awaySelection.isHuman) prep.awaySelection.isConfirmed = false;
+  if (targetFranchiseCode) {
+    if (targetFranchiseCode === fixture.homeFranchise) {
+      prep.homeSelection.isConfirmed = false;
+    } else if (targetFranchiseCode === fixture.awayFranchise) {
+      prep.awaySelection.isConfirmed = false;
+    } else {
+      throw new Error(`Franchise ${targetFranchiseCode} is not participating in this fixture.`);
+    }
+  } else {
+    if (prep.homeSelection.isHuman) prep.homeSelection.isConfirmed = false;
+    if (prep.awaySelection.isHuman) prep.awaySelection.isConfirmed = false;
+  }
+
   prep.tossWinner = null;
   prep.tossCaller = null;
   prep.tossCoinFace = null;

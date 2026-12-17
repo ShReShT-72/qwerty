@@ -52,11 +52,37 @@ export function isSpecialistWicketkeeper(p: TournamentPlayerRecord): boolean {
   return p.role === 'Wicketkeeper Batter';
 }
 
+export function isPureBatter(p: TournamentPlayerRecord): boolean {
+  return p.role === 'Batter';
+}
+
+export function isEligibleWicketkeeper(p: TournamentPlayerRecord): boolean {
+  return isSpecialistWicketkeeper(p) || isPureBatter(p);
+}
+
+export function selectDefaultWicketkeeper(
+  players: TournamentPlayerRecord[]
+): TournamentPlayerRecord | null {
+  const available = players.filter((p) => p.isAvailable);
+  const pool = available.length > 0 ? available : players;
+  return (
+    pool.find((p) => isSpecialistWicketkeeper(p)) ??
+    pool.find((p) => isPureBatter(p)) ??
+    null
+  );
+}
+
 export function isSpinBowlerProfile(p: TournamentPlayerRecord): boolean {
   if (p.role === 'Spin Bowler') return true;
+  if (!isEligibleBowler(p)) return false;
+  if (
+    /offbreak|legbreak|orthodox|wrist|chinaman|slow|spin/i.test(p.bowlingStyle || '')
+  ) {
+    return true;
+  }
   return (
     p.attributes.spinBowling > p.attributes.paceBowling &&
-    p.attributes.spinBowling >= 55
+    p.attributes.spinBowling >= 45
   );
 }
 
@@ -134,7 +160,16 @@ export function cloneSelectionForNewMatch(
     xiSet.has(previous.viceCaptainId) && previous.viceCaptainId !== captainId
       ? previous.viceCaptainId
       : '';
-  const wicketkeeperId = xiSet.has(previous.wicketkeeperId) ? previous.wicketkeeperId : '';
+  const xiPlayers = xi
+    .map((id) => byId.get(id))
+    .filter((p): p is TournamentPlayerRecord => Boolean(p));
+  const prevWk = xiSet.has(previous.wicketkeeperId)
+    ? byId.get(previous.wicketkeeperId)
+    : undefined;
+  const wicketkeeperId =
+    prevWk && isEligibleWicketkeeper(prevWk)
+      ? prevWk.playerId
+      : (selectDefaultWicketkeeper(xiPlayers)?.playerId ?? '');
 
   const bench = team.squad
     .filter((p) => p.isAvailable && !xiSet.has(p.playerId))
@@ -228,23 +263,45 @@ export function validateTeamMatchSelection(
     );
   }
 
-  // 3. Wicketkeeper validation
+  // 3. Wicketkeeper validation (Wicketkeeper Batter preferred; Pure Batter eligible; All-rounders/Bowlers ineligible)
   const squadHasKeeper = team.squad.some((p) => p.isAvailable && isSpecialistWicketkeeper(p));
   const wicketkeepersInXI = validXIPlayers.filter((p) => isSpecialistWicketkeeper(p)).length;
-  if (squadHasKeeper && wicketkeepersInXI < 1) {
-    errors.push('Playing XI must include at least one Wicketkeeper Batter.');
-  }
+  const eligibleKeepersInXI = validXIPlayers.filter((p) => isEligibleWicketkeeper(p));
 
   if (!selection.wicketkeeperId) {
-    errors.push('Assign a Wicketkeeper from your Playing XI.');
+    if (validXIPlayers.length > 0 && eligibleKeepersInXI.length === 0) {
+      errors.push(
+        'Playing XI must include at least one Wicketkeeper Batter or Pure Batter to fill the Wicketkeeper role.'
+      );
+    } else {
+      errors.push(
+        'Assign an eligible Wicketkeeper (Wicketkeeper Batter or Pure Batter) from your Playing XI.'
+      );
+    }
   } else if (!seenXI.has(selection.wicketkeeperId)) {
     errors.push('Designated Wicketkeeper must be part of the selected Playing XI.');
   } else {
     const wkPlayer = squadMap.get(selection.wicketkeeperId);
-    if (wkPlayer && squadHasKeeper && !isSpecialistWicketkeeper(wkPlayer)) {
-      errors.push(`${wkPlayer.name} is not a specialist Wicketkeeper Batter.`);
-    } else if (wkPlayer && !squadHasKeeper) {
-      warnings.push(`Emergency wicketkeeper assigned (${wkPlayer.name}) as squad has no specialist keeper.`);
+    if (wkPlayer && !isEligibleWicketkeeper(wkPlayer)) {
+      if (wkPlayer.role === 'Batting All-rounder' || wkPlayer.role === 'Bowling All-rounder') {
+        errors.push(
+          `${wkPlayer.name} (${wkPlayer.role}) is not eligible to fill the Wicketkeeper role — All-rounders cannot keep wicket.`
+        );
+      } else {
+        errors.push(
+          `${wkPlayer.name} (${wkPlayer.role}) is not eligible to fill the Wicketkeeper role. Select a Wicketkeeper Batter or Pure Batter.`
+        );
+      }
+    } else if (wkPlayer && !isSpecialistWicketkeeper(wkPlayer)) {
+      if (squadHasKeeper) {
+        warnings.push(
+          `${wkPlayer.name} (Pure Batter) is assigned as Wicketkeeper while designated Wicketkeeper Batter(s) exist in squad.`
+        );
+      } else {
+        warnings.push(
+          `Fallback wicketkeeper assigned (${wkPlayer.name}, Pure Batter) as squad has no designated Wicketkeeper Batter.`
+        );
+      }
     }
   }
 
@@ -517,8 +574,10 @@ export function selectAIPlayingXI(
     if (p.isOverseas) overseasCount++;
   };
 
-  // Step 1: Mandatory specialist wicketkeeper
-  const topWK = scored.find((s) => isSpecialistWicketkeeper(s.player) && canAdd(s.player));
+  // Step 1: Mandatory wicketkeeper (prefer designated Wicketkeeper Batter, fallback to Pure Batter)
+  const topWK =
+    scored.find((s) => isSpecialistWicketkeeper(s.player) && canAdd(s.player)) ??
+    scored.find((s) => isPureBatter(s.player) && canAdd(s.player));
   if (topWK) addPlayer(topWK.player);
 
   // Step 2: Ensure 2 openers if possible
@@ -564,11 +623,11 @@ export function selectAIPlayingXI(
     }
   }
 
-  // Assign Wicketkeeper
-  const wk =
-    selected.find((p) => isSpecialistWicketkeeper(p)) ??
-    selected.find((p) => !isEligibleBowler(p)) ??
-    selected[0];
+  // Assign Wicketkeeper using existing scored priority: designated WK first, then Pure Batter fallback (never All-rounder/Bowler)
+  const scoredSelected = scored
+    .filter((s) => selectedIds.has(s.player.playerId))
+    .map((s) => s.player);
+  const wk = selectDefaultWicketkeeper(scoredSelected);
 
   // Assign Captain & Vice-Captain
   const captainRank = [...selected].sort((a, b) => {
@@ -634,7 +693,7 @@ export function selectAIPlayingXI(
     playingXIIds: orderedBatting.map((p) => p.playerId),
     captainId: captain.playerId,
     viceCaptainId: viceCaptain.playerId,
-    wicketkeeperId: wk.playerId,
+    wicketkeeperId: wk?.playerId ?? '',
     battingOrderIds: orderedBatting.map((p) => p.playerId),
     preferredBowlerIds: preferredBowlers,
     substituteBenchIds,

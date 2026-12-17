@@ -3,6 +3,10 @@ import type { AuctionState, SeasonSnapshot } from '../../shared/types.ts';
 import { FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { VENUE_BY_ID } from '../../data/venues.ts';
 import { formatLakhs } from '../../engine/rules.ts';
+import {
+  getSquadCompositionRequirements,
+  getSquadRoleCounts
+} from '../../engine/squadOptimizer.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
 
 interface MyFranchiseViewProps {
@@ -76,6 +80,8 @@ export function MyFranchiseView({
 
   const squad = teamFromSeason?.squad ?? teamFromAuction?.squad ?? [];
   const analysis = teamFromSeason?.analysis ?? teamFromAuction!.analysis;
+  const roleCounts = getSquadRoleCounts(squad);
+  const reqs = getSquadCompositionRequirements(code, season?.auctionConfig ?? auctionState?.config);
   const purseRemaining =
     teamFromSeason?.purseRemainingLakhs ?? teamFromAuction?.purseRemainingLakhs ?? 0;
   const totalSpent =
@@ -205,32 +211,44 @@ export function MyFranchiseView({
             <p className="font-semibold text-white">Squad Role Breakdown</p>
             <div className="grid grid-cols-2 gap-2 text-slate-300">
               <div className="flex justify-between">
+                <span>Wicketkeepers</span>
+                <span className="font-mono text-white tabular-nums">
+                  {roleCounts.wicketkeepers}/{reqs.targetWicketkeepers}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Batters</span>
+                <span className="font-mono text-white tabular-nums">
+                  {roleCounts.batters}/{reqs.minBatters}+
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>All-rounders</span>
+                <span className="font-mono text-white tabular-nums">
+                  {roleCounts.allRounders}/{reqs.minAllRounders}+
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Pace Bowlers</span>
+                <span className="font-mono text-white tabular-nums">
+                  {roleCounts.purePaceBowlers}/{reqs.minPaceBowlers}+
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Spinners</span>
+                <span className="font-mono text-white tabular-nums">
+                  {roleCounts.pureSpinBowlers}/{reqs.minSpinBowlers}+
+                </span>
+              </div>
+              <div className="flex justify-between">
                 <span>Openers</span>
                 <span className="font-mono text-white tabular-nums">{analysis.openers}</span>
               </div>
               <div className="flex justify-between">
-                <span>Middle Order</span>
-                <span className="font-mono text-white tabular-nums">{analysis.middleOrder}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Finishers</span>
-                <span className="font-mono text-white tabular-nums">{analysis.finishers}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Wicketkeepers</span>
-                <span className="font-mono text-white tabular-nums">{analysis.wicketkeepers}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Pace Bowlers</span>
-                <span className="font-mono text-white tabular-nums">{analysis.paceBowlers}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Spinners</span>
-                <span className="font-mono text-white tabular-nums">{analysis.spinBowlers}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>All-rounders</span>
-                <span className="font-mono text-white tabular-nums">{analysis.allRounders}</span>
+                <span>Mid / Finishers</span>
+                <span className="font-mono text-white tabular-nums">
+                  {analysis.middleOrder} / {analysis.finishers}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span>Death Bowlers</span>

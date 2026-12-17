@@ -3,6 +3,10 @@ import { useRef, useState } from 'react';
 import type { FranchiseCode, SeasonSnapshot } from '../../shared/types.ts';
 import { FRANCHISES } from '../../data/franchises.ts';
 import { formatLakhs } from '../../engine/rules.ts';
+import {
+  getSquadCompositionRequirements,
+  getSquadRoleCounts
+} from '../../engine/squadOptimizer.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
 import { SaveGameButton } from './PortableSaveModals.tsx';
 
@@ -30,6 +34,8 @@ export function SquadReadyView({
   const gridRef = useRef<HTMLElement | null>(null);
 
   const selectedTeam = season.franchises[selectedCode] ?? season.franchises[season.userFranchise];
+  const selectedCounts = getSquadRoleCounts(selectedTeam.squad);
+  const selectedReqs = getSquadCompositionRequirements(selectedTeam.code, season.auctionConfig);
   const errorIssues = season.complianceIssues.filter((i) => i.severity === 'ERROR');
   const warningIssues = season.complianceIssues.filter((i) => i.severity === 'WARNING');
 
@@ -169,6 +175,8 @@ export function SquadReadyView({
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-5">
           {FRANCHISES.map((info) => {
             const team = season.franchises[info.code];
+            const rc = getSquadRoleCounts(team.squad);
+            const reqs = getSquadCompositionRequirements(info.code, season.auctionConfig);
             const active = selectedCode === info.code;
             const hasErr = season.complianceIssues.some(
               (i) => i.franchiseCode === info.code && i.severity === 'ERROR'
@@ -226,8 +234,8 @@ export function SquadReadyView({
 
                 <div className="mt-2.5 space-y-1 text-[11px] text-slate-400">
                   <p className="font-mono tabular-nums text-slate-300">
-                    WK {team.analysis.wicketkeepers} · Pace {team.analysis.paceBowlers} · Spin{' '}
-                    {team.analysis.spinBowlers} · AR {team.analysis.allRounders}
+                    WK {rc.wicketkeepers}/{reqs.targetWicketkeepers} · Bat {rc.batters} · AR{' '}
+                    {rc.allRounders} · Pace {rc.purePaceBowlers} · Spin {rc.pureSpinBowlers}
                   </p>
                   <p className="truncate text-emerald-400/90">
                     {team.analysis.strengths[0] ?? `Balance ${team.analysis.balanceScore}/100`}
@@ -288,32 +296,44 @@ export function SquadReadyView({
               <p className="font-semibold text-white">Role Distribution</p>
               <div className="grid grid-cols-2 gap-2 text-slate-300">
                 <div className="flex justify-between">
+                  <span>Wicketkeepers</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {selectedCounts.wicketkeepers}/{selectedReqs.targetWicketkeepers}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Batters</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {selectedCounts.batters}/{selectedReqs.minBatters}+
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>All-rounders</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {selectedCounts.allRounders}/{selectedReqs.minAllRounders}+
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Pace Bowlers</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {selectedCounts.purePaceBowlers}/{selectedReqs.minPaceBowlers}+
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Spinners</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {selectedCounts.pureSpinBowlers}/{selectedReqs.minSpinBowlers}+
+                  </span>
+                </div>
+                <div className="flex justify-between">
                   <span>Openers</span>
                   <span className="font-mono text-white tabular-nums">{selectedTeam.analysis.openers}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Middle Order</span>
-                  <span className="font-mono text-white tabular-nums">{selectedTeam.analysis.middleOrder}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Finishers</span>
-                  <span className="font-mono text-white tabular-nums">{selectedTeam.analysis.finishers}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Wicketkeepers</span>
-                  <span className="font-mono text-white tabular-nums">{selectedTeam.analysis.wicketkeepers}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Pace Bowlers</span>
-                  <span className="font-mono text-white tabular-nums">{selectedTeam.analysis.paceBowlers}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Spinners</span>
-                  <span className="font-mono text-white tabular-nums">{selectedTeam.analysis.spinBowlers}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>All-rounders</span>
-                  <span className="font-mono text-white tabular-nums">{selectedTeam.analysis.allRounders}</span>
+                  <span>Mid / Finishers</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {selectedTeam.analysis.middleOrder} / {selectedTeam.analysis.finishers}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span>Death Bowlers</span>

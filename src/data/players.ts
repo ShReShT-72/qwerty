@@ -14,6 +14,9 @@ import type {
   SeasonEligibility,
   TacticalRoleTag
 } from '../shared/types.ts';
+import { calculateAgeFromDob } from '../shared/playerProfileUtils.ts';
+import { PLAYER_CAREER_ENRICHMENT } from './playerCareerEnrichment.ts';
+import { PLAYER_PROFILE_CORRECTIONS } from './playerProfileCorrections.ts';
 
 function nullStats(): PlayerStats {
   return {
@@ -32,13 +35,15 @@ function nullStats(): PlayerStats {
   };
 }
 
-function normalizeName(name: string): string {
+export function normalizePlayerName(name: string): string {
   return name
     .toLowerCase()
     .replace(/\./g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+const normalizeName = normalizePlayerName;
 
 // Explicitly excluded from auction pool per user configuration
 const EXCLUDED_NORMALIZED_NAMES = new Set([
@@ -54,7 +59,10 @@ const EXCLUDED_NORMALIZED_NAMES = new Set([
   'tanzim hasan sakib',
   'md shoriful islam',
   'shoriful islam',
-  'rishad hossain'
+  'rishad hossain',
+  'mitchell marsh',
+  'mitch marsh',
+  'liam livingstone'
 ]);
 
 // Tier-1 Superstars permitted above 20 Cr (up to 25 Cr cap); all others cap at 15 Cr
@@ -2823,9 +2831,52 @@ interface ParsedListEntry {
   bowlingStyleOverride?: string;
 }
 
-function parseMegaAuctionFile(): { setOrder: string[]; entries: ParsedListEntry[] } {
-  const filePath = path.resolve(process.cwd(), 'public', 'assets', 'aistudio', 'Mock_list_acfe5d4d.txt');
-  const raw = fs.readFileSync(filePath, 'utf8');
+interface CatalogVariantOptions {
+  includeMitchellMarsh?: boolean;
+  includeLiamLivingstone?: boolean;
+  includeRishadHossain?: boolean;
+  includeMustafizur?: boolean;
+  includeOtherBangladeshPacers?: boolean;
+  includeKsBharat?: boolean;
+  includeMarcoJansen?: boolean;
+  includeKuldeep?: boolean;
+  includeRecentAdditions5?: boolean;
+  applyLateSetSwaps?: boolean;
+  mergeSp2Wk2?: boolean;
+}
+
+const OTHER_BANGLADESH_PACER_NAMES = new Set([
+  'taskin ahmed',
+  'nahid rana',
+  'tanzim hasan sakib',
+  'md shoriful islam',
+  'shoriful islam'
+]);
+
+function isExcludedForVariant(norm: string, variant?: CatalogVariantOptions): boolean {
+  if (!EXCLUDED_NORMALIZED_NAMES.has(norm)) return false;
+  if (!variant) return true;
+  if (variant.includeMitchellMarsh && (norm === 'mitchell marsh' || norm === 'mitch marsh')) return false;
+  if (variant.includeLiamLivingstone && norm === 'liam livingstone') return false;
+  if (variant.includeRishadHossain && norm === 'rishad hossain') return false;
+  if (variant.includeMustafizur && norm === 'mustafizur rahman') return false;
+  if (variant.includeOtherBangladeshPacers && OTHER_BANGLADESH_PACER_NAMES.has(norm)) return false;
+  if (variant.includeKsBharat && (norm === 'ks bharat' || norm === 'k s bharat')) return false;
+  if (variant.includeMarcoJansen && (norm === 'marco jansen' || norm === 'jansen')) return false;
+  return true;
+}
+
+let cachedMockListRaw: string | null = null;
+function readMockListRaw(): string {
+  if (cachedMockListRaw === null) {
+    const filePath = path.resolve(process.cwd(), 'public', 'assets', 'aistudio', 'Mock_list_acfe5d4d.txt');
+    cachedMockListRaw = fs.readFileSync(filePath, 'utf8');
+  }
+  return cachedMockListRaw;
+}
+
+function parseMegaAuctionFile(variant?: CatalogVariantOptions): { setOrder: string[]; entries: ParsedListEntry[] } {
+  const raw = readMockListRaw();
   const lines = raw
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -2840,7 +2891,7 @@ function parseMegaAuctionFile(): { setOrder: string[]; entries: ParsedListEntry[
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
       const name = m[1].trim();
-      if (EXCLUDED_NORMALIZED_NAMES.has(normalizeName(name))) {
+      if (isExcludedForVariant(normalizeName(name), variant)) {
         continue;
       }
       const rawRole = m[2] as ParsedListEntry['rawRole'];
@@ -3217,163 +3268,174 @@ function parseMegaAuctionFile(): { setOrder: string[]; entries: ParsedListEntry[
     entries[idxVenkatesh] = { ...entries[idxVenkatesh], setName: setOmarzai };
   }
 
-  // Swap T. Natarajan with Akash Deep with both at 2.00 Cr (200 lakhs) base price
-  const idxNatarajanPost = entries.findIndex((e) => normalizeName(e.name) === 't natarajan');
-  const idxAkashDeep = entries.findIndex((e) => normalizeName(e.name) === 'akash deep');
-  if (idxNatarajanPost !== -1 && idxAkashDeep !== -1) {
-    const setNatarajan = entries[idxNatarajanPost].setName;
-    const setAkashDeep = entries[idxAkashDeep].setName;
-    entries[idxNatarajanPost] = {
-      ...entries[idxNatarajanPost],
-      setName: setAkashDeep,
-      baseLakhs: 200
-    };
-    entries[idxAkashDeep] = {
-      ...entries[idxAkashDeep],
-      setName: setNatarajan,
-      baseLakhs: 200
-    };
-  }
+  const applyLateSetSwaps = variant?.applyLateSetSwaps !== false;
+  if (applyLateSetSwaps) {
+    // Swap T. Natarajan with Akash Deep with both at 2.00 Cr (200 lakhs) base price
+    const idxNatarajanPost = entries.findIndex((e) => normalizeName(e.name) === 't natarajan');
+    const idxAkashDeep = entries.findIndex((e) => normalizeName(e.name) === 'akash deep');
+    if (idxNatarajanPost !== -1 && idxAkashDeep !== -1) {
+      const setNatarajan = entries[idxNatarajanPost].setName;
+      const setAkashDeep = entries[idxAkashDeep].setName;
+      entries[idxNatarajanPost] = {
+        ...entries[idxNatarajanPost],
+        setName: setAkashDeep,
+        baseLakhs: 200
+      };
+      entries[idxAkashDeep] = {
+        ...entries[idxAkashDeep],
+        setName: setNatarajan,
+        baseLakhs: 200
+      };
+    }
 
-  // Replace Jason Holder with Harshal Patel (1.00 Cr / 100 L base) across Set 4 and Set 1
-  const idxHolder = entries.findIndex((e) => normalizeName(e.name) === 'jason holder');
-  const idxHarshal = entries.findIndex((e) => normalizeName(e.name) === 'harshal patel');
-  if (idxHolder !== -1 && idxHarshal !== -1) {
-    const setHolder = entries[idxHolder].setName;
-    const setHarshal = entries[idxHarshal].setName;
-    entries[idxHolder] = {
-      ...entries[idxHolder],
-      setName: setHarshal
-    };
-    entries[idxHarshal] = {
-      ...entries[idxHarshal],
-      setName: setHolder,
-      baseLakhs: 100
-    };
-  }
+    // Replace Jason Holder with Harshal Patel (1.00 Cr / 100 L base) across Set 4 and Set 1
+    const idxHolder = entries.findIndex((e) => normalizeName(e.name) === 'jason holder');
+    const idxHarshal = entries.findIndex((e) => normalizeName(e.name) === 'harshal patel');
+    if (idxHolder !== -1 && idxHarshal !== -1) {
+      const setHolder = entries[idxHolder].setName;
+      const setHarshal = entries[idxHarshal].setName;
+      entries[idxHolder] = {
+        ...entries[idxHolder],
+        setName: setHarshal
+      };
+      entries[idxHarshal] = {
+        ...entries[idxHarshal],
+        setName: setHolder,
+        baseLakhs: 100
+      };
+    }
 
-  // Replace Auqib Dar with Shardul Thakur across Set 4 and Set 1
-  const idxAuqib = entries.findIndex((e) => normalizeName(e.name) === 'auqib dar');
-  const idxShardul = entries.findIndex((e) => normalizeName(e.name) === 'shardul thakur');
-  if (idxAuqib !== -1 && idxShardul !== -1) {
-    const setAuqib = entries[idxAuqib].setName;
-    const setShardul = entries[idxShardul].setName;
-    entries[idxAuqib] = {
-      ...entries[idxAuqib],
-      setName: setShardul
-    };
-    entries[idxShardul] = {
-      ...entries[idxShardul],
-      setName: setAuqib
-    };
-  }
+    // Replace Auqib Dar with Shardul Thakur across Set 4 and Set 1
+    const idxAuqib = entries.findIndex((e) => normalizeName(e.name) === 'auqib dar');
+    const idxShardul = entries.findIndex((e) => normalizeName(e.name) === 'shardul thakur');
+    if (idxAuqib !== -1 && idxShardul !== -1) {
+      const setAuqib = entries[idxAuqib].setName;
+      const setShardul = entries[idxShardul].setName;
+      entries[idxAuqib] = {
+        ...entries[idxAuqib],
+        setName: setShardul
+      };
+      entries[idxShardul] = {
+        ...entries[idxShardul],
+        setName: setAuqib
+      };
+    }
 
-  // Swap Karun Nair and Sarfaraz Khan auction sets
-  const idxKarun = entries.findIndex((e) => normalizeName(e.name) === 'karun nair');
-  const idxSarfaraz = entries.findIndex((e) => normalizeName(e.name) === 'sarfaraz khan');
-  if (idxKarun !== -1 && idxSarfaraz !== -1) {
-    const setKarun = entries[idxKarun].setName;
-    const setSarfaraz = entries[idxSarfaraz].setName;
-    entries[idxKarun] = { ...entries[idxKarun], setName: setSarfaraz };
-    entries[idxSarfaraz] = { ...entries[idxSarfaraz], setName: setKarun };
-  }
+    // Swap Karun Nair and Sarfaraz Khan auction sets
+    const idxKarun = entries.findIndex((e) => normalizeName(e.name) === 'karun nair');
+    const idxSarfaraz = entries.findIndex((e) => normalizeName(e.name) === 'sarfaraz khan');
+    if (idxKarun !== -1 && idxSarfaraz !== -1) {
+      const setKarun = entries[idxKarun].setName;
+      const setSarfaraz = entries[idxSarfaraz].setName;
+      entries[idxKarun] = { ...entries[idxKarun], setName: setSarfaraz };
+      entries[idxSarfaraz] = { ...entries[idxSarfaraz], setName: setKarun };
+    }
 
-  // Move Nuwan Thushara, Jaydev Unadkat, Ishant Sharma and Harshal Patel to FA2
-  for (let i = 0; i < entries.length; i++) {
-    const norm = normalizeName(entries[i].name);
-    if (
-      norm === 'nuwan thushara' ||
-      norm === 'jaydev unadkat' ||
-      norm === 'ishant sharma' ||
-      norm === 'harshal patel'
-    ) {
-      entries[i] = { ...entries[i], setName: 'FA2' };
+    // Move Nuwan Thushara, Jaydev Unadkat, Ishant Sharma and Harshal Patel to FA2
+    for (let i = 0; i < entries.length; i++) {
+      const norm = normalizeName(entries[i].name);
+      if (
+        norm === 'nuwan thushara' ||
+        norm === 'jaydev unadkat' ||
+        norm === 'ishant sharma' ||
+        norm === 'harshal patel'
+      ) {
+        entries[i] = { ...entries[i], setName: 'FA2' };
+      }
     }
   }
 
-  // Move SP2 players to SP1, WK2 players to WK1
-  for (let i = 0; i < entries.length; i++) {
-    if (entries[i].setName === 'SP2') {
-      entries[i] = { ...entries[i], setName: 'SP1' };
+  const mergeSp2Wk2 = variant?.mergeSp2Wk2 !== false;
+  let finalSetOrder = setOrder;
+  if (mergeSp2Wk2) {
+    // Move SP2 players to SP1, WK2 players to WK1
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].setName === 'SP2') {
+        entries[i] = { ...entries[i], setName: 'SP1' };
+      }
+      if (entries[i].setName === 'WK2') {
+        entries[i] = { ...entries[i], setName: 'WK1' };
+      }
     }
-    if (entries[i].setName === 'WK2') {
-      entries[i] = { ...entries[i], setName: 'WK1' };
-    }
+    finalSetOrder = setOrder.filter((s) => s !== 'SP2' && s !== 'WK2');
   }
-  const finalSetOrder = setOrder.filter((s) => s !== 'SP2' && s !== 'WK2');
 
-  // Add Narayan Jagadeesan, Sonny Baker, Andries Gous
-  if (!entries.some((e) => normalizeName(e.name) === 'narayan jagadeesan')) {
-    entries.push({
-      setName: 'UWK1',
-      originalSetName: 'UWK1',
-      name: 'Narayan Jagadeesan',
-      rawRole: 'Wicket-Keeper',
-      isOS: false,
-      baseLakhs: 30,
-      cappedOverride: 'Uncapped',
-      roleOverride: 'Wicketkeeper Batter',
-      battingStyleOverride: 'Right-hand bat',
-      bowlingStyleOverride: 'Does not bowl'
-    });
+  const includeRecentAdditions5 = variant?.includeRecentAdditions5 !== false;
+  if (includeRecentAdditions5) {
+    // Add Narayan Jagadeesan, Sonny Baker, Andries Gous
+    if (!entries.some((e) => normalizeName(e.name) === 'narayan jagadeesan')) {
+      entries.push({
+        setName: 'UWK1',
+        originalSetName: 'UWK1',
+        name: 'Narayan Jagadeesan',
+        rawRole: 'Wicket-Keeper',
+        isOS: false,
+        baseLakhs: 30,
+        cappedOverride: 'Uncapped',
+        roleOverride: 'Wicketkeeper Batter',
+        battingStyleOverride: 'Right-hand bat',
+        bowlingStyleOverride: 'Does not bowl'
+      });
+    }
+    if (!entries.some((e) => normalizeName(e.name) === 'sonny baker')) {
+      entries.push({
+        setName: 'Set 3',
+        originalSetName: 'Set 3',
+        name: 'Sonny Baker',
+        rawRole: 'Bowler',
+        isOS: true,
+        baseLakhs: 200,
+        cappedOverride: 'Capped',
+        roleOverride: 'Fast Bowler',
+        battingStyleOverride: 'Right-hand bat',
+        bowlingStyleOverride: 'Right-arm fast'
+      });
+    }
+    if (!entries.some((e) => normalizeName(e.name) === 'andries gous')) {
+      entries.push({
+        setName: 'WK1',
+        originalSetName: 'WK1',
+        name: 'Andries Gous',
+        rawRole: 'Wicket-Keeper',
+        isOS: true,
+        baseLakhs: 50,
+        cappedOverride: 'Capped',
+        roleOverride: 'Wicketkeeper Batter',
+        battingStyleOverride: 'Right-hand bat',
+        bowlingStyleOverride: 'Does not bowl'
+      });
+    }
+    if (!entries.some((e) => normalizeName(e.name) === 'ashwin hebbar')) {
+      entries.push({
+        setName: 'UBA1',
+        originalSetName: 'UBA1',
+        name: 'Ashwin Hebbar',
+        rawRole: 'Batsman',
+        isOS: false,
+        baseLakhs: 30,
+        cappedOverride: 'Capped',
+        roleOverride: 'Batter',
+        battingStyleOverride: 'Right-hand bat',
+        bowlingStyleOverride: 'Does not bowl'
+      });
+    }
+    if (!entries.some((e) => normalizeName(e.name) === 'uday saharan')) {
+      entries.push({
+        setName: 'UBA1',
+        originalSetName: 'UBA1',
+        name: 'Uday Saharan',
+        rawRole: 'Batsman',
+        isOS: false,
+        baseLakhs: 30,
+        cappedOverride: 'Uncapped',
+        roleOverride: 'Batter',
+        battingStyleOverride: 'Right-hand bat',
+        bowlingStyleOverride: 'Does not bowl'
+      });
+    }
   }
-  if (!entries.some((e) => normalizeName(e.name) === 'sonny baker')) {
-    entries.push({
-      setName: 'Set 3',
-      originalSetName: 'Set 3',
-      name: 'Sonny Baker',
-      rawRole: 'Bowler',
-      isOS: true,
-      baseLakhs: 200,
-      cappedOverride: 'Capped',
-      roleOverride: 'Fast Bowler',
-      battingStyleOverride: 'Right-hand bat',
-      bowlingStyleOverride: 'Right-arm fast'
-    });
-  }
-  if (!entries.some((e) => normalizeName(e.name) === 'andries gous')) {
-    entries.push({
-      setName: 'WK1',
-      originalSetName: 'WK1',
-      name: 'Andries Gous',
-      rawRole: 'Wicket-Keeper',
-      isOS: true,
-      baseLakhs: 50,
-      cappedOverride: 'Capped',
-      roleOverride: 'Wicketkeeper Batter',
-      battingStyleOverride: 'Right-hand bat',
-      bowlingStyleOverride: 'Does not bowl'
-    });
-  }
-  if (!entries.some((e) => normalizeName(e.name) === 'ashwin hebbar')) {
-    entries.push({
-      setName: 'UBA1',
-      originalSetName: 'UBA1',
-      name: 'Ashwin Hebbar',
-      rawRole: 'Batsman',
-      isOS: false,
-      baseLakhs: 30,
-      cappedOverride: 'Capped',
-      roleOverride: 'Batter',
-      battingStyleOverride: 'Right-hand bat',
-      bowlingStyleOverride: 'Does not bowl'
-    });
-  }
-  if (!entries.some((e) => normalizeName(e.name) === 'uday saharan')) {
-    entries.push({
-      setName: 'UBA1',
-      originalSetName: 'UBA1',
-      name: 'Uday Saharan',
-      rawRole: 'Batsman',
-      isOS: false,
-      baseLakhs: 30,
-      cappedOverride: 'Uncapped',
-      roleOverride: 'Batter',
-      battingStyleOverride: 'Right-hand bat',
-      bowlingStyleOverride: 'Does not bowl'
-    });
-  }
-  if (!entries.some((e) => normalizeName(e.name) === 'kuldeep yadav')) {
+  const includeKuldeep = variant?.includeKuldeep !== false;
+  if (includeKuldeep && !entries.some((e) => normalizeName(e.name) === 'kuldeep yadav')) {
     entries.push({
       setName: 'Marquee Set 1',
       originalSetName: 'Marquee Set 1',
@@ -3539,8 +3601,14 @@ function buildCatalogAttributes(
 
   const isBat = role === 'Batter' || role === 'Wicketkeeper Batter';
   const isAll = role === 'Batting All-rounder' || role === 'Bowling All-rounder';
-  const isPace = role === 'Fast Bowler' || (isAll && !tags.includes('Finger Spin'));
-  const isSpin = role === 'Spin Bowler' || (isAll && tags.includes('Finger Spin'));
+  const styleLower = (entry.bowlingStyleOverride ?? '').toLowerCase();
+  const hasSpinSignal =
+    tags.includes('Finger Spin') ||
+    tags.includes('Wrist Spin') ||
+    tags.includes('Mystery Spin') ||
+    /offbreak|legbreak|orthodox|wrist|chinaman|spin|slow/.test(styleLower);
+  const isPace = role === 'Fast Bowler' || (isAll && !hasSpinSignal);
+  const isSpin = role === 'Spin Bowler' || (isAll && hasSpinSignal);
 
   return {
     powerHitting: isBat ? 76 + tierBoost : isAll ? 73 + tierBoost : 24,
@@ -3593,17 +3661,26 @@ PARSED_MEGA_ENTRIES.forEach((entry, index) => {
     seenIds.add(verified.id);
 
     const base = nullStats();
+    const correction = PLAYER_PROFILE_CORRECTIONS[verified.id];
+    const enrichment = PLAYER_CAREER_ENRICHMENT[verified.id];
+    const resolvedDob = enrichment?.dateOfBirth ?? null;
+    const resolvedAge = calculateAgeFromDob(resolvedDob) ?? correction?.age ?? verified.age;
     const profile: PlayerProfile = {
       id: verified.id,
       name: entry.name,
       nationality: entry.isOS ? 'Overseas' : 'Indian',
       isOverseas: entry.isOS,
-      age: verified.age,
-      iplFranchiseHistory: verified.iplFranchiseHistory,
-      role: entry.roleOverride ?? verified.role,
-      tacticalTags: verified.tacticalTags,
-      battingStyle: verified.battingStyle,
-      bowlingStyle: verified.bowlingStyle,
+      dateOfBirth: resolvedDob,
+      age: resolvedAge,
+      iplFranchiseHistory:
+        enrichment && enrichment.profileAuditStatus !== 'REVIEW_REQUIRED'
+          ? enrichment.iplFranchiseHistory
+          : verified.iplFranchiseHistory,
+      iplFranchiseStints: enrichment?.iplFranchiseStints ?? [],
+      role: correction?.role ?? entry.roleOverride ?? verified.role,
+      tacticalTags: correction?.tacticalTags ?? verified.tacticalTags,
+      battingStyle: correction?.battingStyle ?? verified.battingStyle,
+      bowlingStyle: correction?.bowlingStyle ?? verified.bowlingStyle,
       defaultBasePriceLakhs: entry.baseLakhs,
       dataOrigin: 'VERIFIED_PROFILE',
       dataNote:
@@ -3617,8 +3694,10 @@ PARSED_MEGA_ENTRIES.forEach((entry, index) => {
       customFairPriceMinLakhs: customOverride?.minLakhs ?? null,
       customFairPriceMaxLakhs: customOverride?.maxLakhs ?? null,
       stats: { ...base, ...verified.stats },
+      formatStats: enrichment?.formatStats ?? null,
+      profileAuditStatus: enrichment?.profileAuditStatus ?? 'REVIEW_REQUIRED',
       recentPerformance: verified.recentPerformance,
-      attributes: verified.attributes
+      attributes: correction?.attributes ?? verified.attributes
     };
     BUILT_PROFILES.push(profile);
 
@@ -3639,33 +3718,44 @@ PARSED_MEGA_ENTRIES.forEach((entry, index) => {
   // Non-verified catalog entry from Mock_list_acfe5d4d.txt — keep career stats null (Unavailable)
   const id = `cat_${String(index + 1).padStart(3, '0')}`;
   seenIds.add(id);
-  const role = inferRole(entry);
-  const tags = inferTacticalTags(entry, role);
+  const correction = PLAYER_PROFILE_CORRECTIONS[id];
+  const baseRole = inferRole(entry);
+  const baseTags = inferTacticalTags(entry, baseRole);
   const avail = inferAvailabilityAndForm(entry);
+  const role = correction?.role ?? baseRole;
+  const tags = correction?.tacticalTags ?? baseTags;
+  const fallbackBowlingStyle =
+    entry.bowlingStyleOverride ??
+    (role === 'Fast Bowler'
+      ? 'Right-arm fast-medium'
+      : role === 'Spin Bowler'
+        ? 'Legbreak / Offbreak'
+        : role.includes('All-rounder')
+          ? 'All-round bowling'
+          : 'Does not bowl');
+
+  const enrichment = PLAYER_CAREER_ENRICHMENT[id];
+  const resolvedDob = enrichment?.dateOfBirth ?? null;
+  const resolvedAge = calculateAgeFromDob(resolvedDob) ?? correction?.age ?? null;
 
   const profile: PlayerProfile = {
     id,
     name: entry.name,
     nationality: entry.isOS ? 'Overseas' : 'Indian',
     isOverseas: entry.isOS,
-    age: null,
-    iplFranchiseHistory: [],
+    dateOfBirth: resolvedDob,
+    age: resolvedAge,
+    iplFranchiseHistory: enrichment?.iplFranchiseHistory ?? [],
+    iplFranchiseStints: enrichment?.iplFranchiseStints ?? [],
     role,
     tacticalTags: tags,
-    battingStyle: entry.battingStyleOverride ?? 'Right-hand bat',
-    bowlingStyle:
-      entry.bowlingStyleOverride ??
-      (role === 'Fast Bowler'
-        ? 'Right-arm fast-medium'
-        : role === 'Spin Bowler'
-          ? 'Legbreak / Offbreak'
-          : role.includes('All-rounder')
-            ? 'All-round bowling'
-            : 'Does not bowl'),
+    battingStyle: correction?.battingStyle ?? entry.battingStyleOverride ?? 'Right-hand bat',
+    bowlingStyle: correction?.bowlingStyle ?? fallbackBowlingStyle,
     defaultBasePriceLakhs: entry.baseLakhs,
     dataOrigin: 'CATALOG_ENTRY',
-    dataNote:
-      'Auction list player entry (career IPL split statistics unavailable locally — never fabricated).',
+    dataNote: enrichment?.formatStats
+      ? 'Multi-format career statistics and verified IPL appearance history loaded.'
+      : 'Auction list player entry (unrecorded career splits remain Unavailable).',
     nationalTeamStatus: avail.status,
     nationalAvailabilityScore: avail.score,
     iccT20Rank: iccInfo?.rank ?? null,
@@ -3675,8 +3765,10 @@ PARSED_MEGA_ENTRIES.forEach((entry, index) => {
     customFairPriceMinLakhs: customOverride?.minLakhs ?? null,
     customFairPriceMaxLakhs: customOverride?.maxLakhs ?? null,
     stats: nullStats(),
+    formatStats: enrichment?.formatStats ?? null,
+    profileAuditStatus: enrichment?.profileAuditStatus ?? 'REVIEW_REQUIRED',
     recentPerformance: `${avail.status} · ${entry.setName} pool evaluation driven by form & availability rating.`,
-    attributes: buildCatalogAttributes(entry, role, tags, avail.recentForm)
+    attributes: correction?.attributes ?? buildCatalogAttributes(entry, role, tags, avail.recentForm)
   };
   BUILT_PROFILES.push(profile);
 
@@ -3711,4 +3803,148 @@ export function getCatalogPlayersForMode(
     ...p,
     eligibility: eligMap[p.id]
   }));
+}
+
+export interface HistoricalCatalogCandidate {
+  key: string;
+  totalPlayers: number;
+  totalSets: number;
+  setOrder: AuctionSet[];
+  playerIds: string[];
+  normNameById: Map<string, string>;
+  displayNameById: Map<string, string>;
+  idByNormName: Map<string, string>;
+}
+
+function buildHistoricalCandidate(
+  key: string,
+  variant: CatalogVariantOptions
+): HistoricalCatalogCandidate {
+  const { setOrder, entries } = parseMegaAuctionFile(variant);
+  const candidateSeen = new Set<string>();
+  const playerIds: string[] = [];
+  const normNameById = new Map<string, string>();
+  const displayNameById = new Map<string, string>();
+  const idByNormName = new Map<string, string>();
+
+  entries.forEach((entry, index) => {
+    const norm = normalizeName(entry.name);
+    if (isExcludedForVariant(norm, variant)) return;
+    const verified = VERIFIED_BY_NORM_NAME.get(norm);
+    const id = verified ? verified.id : `cat_${String(index + 1).padStart(3, '0')}`;
+    if (candidateSeen.has(id)) return;
+    candidateSeen.add(id);
+    playerIds.push(id);
+    normNameById.set(id, norm);
+    displayNameById.set(id, entry.name);
+    idByNormName.set(norm, id);
+  });
+
+  return {
+    key,
+    totalPlayers: playerIds.length,
+    totalSets: setOrder.length,
+    setOrder,
+    playerIds,
+    normNameById,
+    displayNameById,
+    idByNormName
+  };
+}
+
+let cachedHistoricalCandidates: HistoricalCatalogCandidate[] | null = null;
+
+export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
+  if (cachedHistoricalCandidates) {
+    return cachedHistoricalCandidates;
+  }
+
+  const dedup = new Map<string, HistoricalCatalogCandidate>();
+  const register = (key: string, variant: CatalogVariantOptions) => {
+    const candidate = buildHistoricalCandidate(key, variant);
+    const fingerprint = `${candidate.setOrder.join(',')}||${candidate.playerIds.join(',')}`;
+    if (!dedup.has(fingerprint)) {
+      dedup.set(fingerprint, candidate);
+    }
+  };
+
+  // Combinatorial grid covering pre/post Mitchell Marsh, Liam Livingstone, Kuldeep, Rishad, Mustafizur, late swaps, and SP2/WK2 merge
+  for (const includeMitchellMarsh of [true, false]) {
+    for (const includeLiamLivingstone of [true, false]) {
+      for (const mergeSp2Wk2 of [false, true]) {
+        for (const applyLateSetSwaps of [false, true]) {
+          for (const includeKuldeep of [false, true]) {
+            for (const includeRishadHossain of [false, true]) {
+              for (const includeMustafizur of [false, true]) {
+                register(
+                  `marsh=${includeMitchellMarsh},livingstone=${includeLiamLivingstone},merge=${mergeSp2Wk2},swaps=${applyLateSetSwaps},kuldeep=${includeKuldeep},rishad=${includeRishadHossain},fizz=${includeMustafizur}`,
+                  {
+                    includeMitchellMarsh,
+                    includeLiamLivingstone,
+                    mergeSp2Wk2,
+                    applyLateSetSwaps,
+                    includeKuldeep,
+                    includeRishadHossain,
+                    includeMustafizur,
+                    includeRecentAdditions5: true
+                  }
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Earlier baseline milestones before the 5 added players & before Bangladesh/Bharat/Jansen exclusions
+  register('pre-additions-with-rishad-48s', {
+    includeMitchellMarsh: true,
+    includeLiamLivingstone: true,
+    mergeSp2Wk2: false,
+    applyLateSetSwaps: false,
+    includeKuldeep: false,
+    includeRecentAdditions5: false,
+    includeRishadHossain: true,
+    includeMustafizur: true
+  });
+  register('pre-additions-no-bangladesh-exclusions-48s', {
+    includeMitchellMarsh: true,
+    includeLiamLivingstone: true,
+    mergeSp2Wk2: false,
+    applyLateSetSwaps: false,
+    includeKuldeep: false,
+    includeRecentAdditions5: false,
+    includeRishadHossain: true,
+    includeMustafizur: true,
+    includeOtherBangladeshPacers: true
+  });
+  register('raw-txt-plus-set5-48s', {
+    includeMitchellMarsh: true,
+    includeLiamLivingstone: true,
+    mergeSp2Wk2: false,
+    applyLateSetSwaps: false,
+    includeKuldeep: false,
+    includeRecentAdditions5: false,
+    includeRishadHossain: true,
+    includeMustafizur: true,
+    includeOtherBangladeshPacers: true,
+    includeKsBharat: true,
+    includeMarcoJansen: true
+  });
+  register('with-all-exclusions-off-and-all-additions-48s', {
+    includeMitchellMarsh: true,
+    includeLiamLivingstone: true,
+    mergeSp2Wk2: false,
+    applyLateSetSwaps: true,
+    includeKuldeep: true,
+    includeRecentAdditions5: true,
+    includeRishadHossain: true,
+    includeMustafizur: true,
+    includeOtherBangladeshPacers: true,
+    includeKsBharat: true
+  });
+
+  cachedHistoricalCandidates = Array.from(dedup.values());
+  return cachedHistoricalCandidates;
 }

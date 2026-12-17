@@ -1,0 +1,306 @@
+import assert from 'node:assert';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {
+  PLAYER_BY_ID,
+  PLAYER_PROFILES,
+  SET_ORDER,
+  normalizePlayerName
+} from '../src/data/players.ts';
+import {
+  isEligibleBowler,
+  isEligibleWicketkeeper,
+  isSpinBowlerProfile,
+  selectDefaultWicketkeeper
+} from '../src/engine/matchPrepEngine.ts';
+import { computeFairMarketValueLakhs } from '../src/engine/valuation.ts';
+import { hydrateSeasonCareerEnrichment } from '../src/server/persistence.ts';
+import {
+  calculateAgeFromDob,
+  formatDateOfBirth,
+  formatSeasonRanges,
+  getSummaryFormatStats
+} from '../src/shared/playerProfileUtils.ts';
+import type { PlayerProfile, SeasonEligibility, SeasonSnapshot, TournamentPlayerRecord } from '../src/shared/types.ts';
+
+function toTournamentRecord(profile: PlayerProfile): TournamentPlayerRecord {
+  return {
+    playerId: profile.id,
+    name: profile.name,
+    nationality: profile.nationality,
+    isOverseas: profile.isOverseas,
+    role: profile.role,
+    tacticalTags: profile.tacticalTags,
+    cappedStatus: 'Capped',
+    dataOrigin: profile.dataOrigin,
+    basePriceLakhs: profile.defaultBasePriceLakhs,
+    purchasePriceLakhs: profile.defaultBasePriceLakhs,
+    fairMarketValueLakhs: profile.defaultBasePriceLakhs,
+    acquiredAtLot: 1,
+    auctionSet: 'Marquee Set 1',
+    battingStyle: profile.battingStyle,
+    bowlingStyle: profile.bowlingStyle,
+    dateOfBirth: profile.dateOfBirth,
+    age: profile.age,
+    iplFranchiseHistory: profile.iplFranchiseHistory,
+    iplFranchiseStints: profile.iplFranchiseStints,
+    isAvailable: true,
+    attributes: profile.attributes,
+    careerStats: profile.stats,
+    formatStats: profile.formatStats,
+    profileAuditStatus: profile.profileAuditStatus,
+    seasonStats: {
+      matches: 0,
+      inningsBatted: 0,
+      runs: 0,
+      ballsFaced: 0,
+      notOuts: 0,
+      highestScore: 0,
+      fours: 0,
+      sixes: 0,
+      fifties: 0,
+      hundreds: 0,
+      inningsBowled: 0,
+      oversBowledBalls: 0,
+      runsConceded: 0,
+      wickets: 0,
+      maidens: 0,
+      bestBowlingWickets: 0,
+      bestBowlingRuns: 0,
+      catches: 0,
+      runOuts: 0,
+      stumpings: 0,
+      playerOfTheMatchAwards: 0
+    }
+  };
+}
+
+async function run() {
+  console.log('1. Checking player catalogue structural invariants...');
+  assert.strictEqual(PLAYER_PROFILES.length, 516, 'Active player count must remain 516');
+  assert.strictEqual(SET_ORDER.length, 46, 'Auction set count must remain 46');
+
+  const indianCount = PLAYER_PROFILES.filter((p) => !p.isOverseas).length;
+  const overseasCount = PLAYER_PROFILES.filter((p) => p.isOverseas).length;
+  assert.strictEqual(indianCount, 364, 'Indian player count must remain 364');
+  assert.strictEqual(overseasCount, 152, 'Overseas player count must remain 152');
+
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  for (const p of PLAYER_PROFILES) {
+    assert.ok(!ids.has(p.id), `Duplicate player id: ${p.id}`);
+    ids.add(p.id);
+    const norm = normalizePlayerName(p.name);
+    assert.ok(!names.has(norm), `Duplicate player name: ${p.name}`);
+    names.add(norm);
+  }
+
+  console.log('2. Verifying corrected cricket profiles (WK, batting/bowling styles, spin vs pace)...');
+  const salt = PLAYER_BY_ID['p_salt'];
+  assert.ok(salt, 'Phil Salt must exist');
+  assert.strictEqual(salt.role, 'Wicketkeeper Batter');
+  assert.strictEqual(salt.battingStyle, 'Right-hand bat');
+  assert.strictEqual(salt.bowlingStyle, 'Right-arm offbreak');
+  assert.ok(salt.attributes.paceBowling <= 15 && salt.attributes.spinBowling <= 15);
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(salt)), false, 'Phil Salt is not a bowler');
+
+  const stubbs = PLAYER_BY_ID['p_stubbs'];
+  assert.strictEqual(stubbs.role, 'Wicketkeeper Batter');
+  assert.strictEqual(stubbs.battingStyle, 'Right-hand bat');
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(stubbs)), false);
+
+  const conway = PLAYER_BY_ID['p_conway'];
+  assert.strictEqual(conway.role, 'Wicketkeeper Batter');
+  assert.strictEqual(conway.battingStyle, 'Left-hand bat');
+
+  const pretorious = PLAYER_BY_ID['cat_207'];
+  assert.strictEqual(pretorious.role, 'Wicketkeeper Batter');
+  assert.strictEqual(pretorious.battingStyle, 'Left-hand bat');
+
+  const akashSingh = PLAYER_BY_ID['cat_132'];
+  assert.strictEqual(akashSingh.name, 'Akash Singh');
+  assert.strictEqual(akashSingh.role, 'Fast Bowler');
+  assert.strictEqual(akashSingh.bowlingStyle, 'Left-arm fast-medium');
+
+  const yashDayal = PLAYER_BY_ID['p_yash_dayal'];
+  assert.strictEqual(yashDayal.battingStyle, 'Right-hand bat');
+  assert.strictEqual(yashDayal.bowlingStyle, 'Left-arm fast-medium');
+
+  const phillips = PLAYER_BY_ID['p_phillips'];
+  assert.strictEqual(phillips.role, 'Batting All-rounder');
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(phillips)), true);
+  assert.strictEqual(isSpinBowlerProfile(toTournamentRecord(phillips)), true);
+
+  const badoni = PLAYER_BY_ID['p_badoni'];
+  assert.strictEqual(badoni.role, 'Batting All-rounder');
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(badoni)), true);
+  assert.strictEqual(isSpinBowlerProfile(toTournamentRecord(badoni)), true);
+
+  const rizvi = PLAYER_BY_ID['p_rizvi'];
+  assert.strictEqual(rizvi.role, 'Batter');
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(rizvi)), false);
+
+  const vipraj = PLAYER_BY_ID['cat_173'];
+  assert.strictEqual(vipraj.role, 'Bowling All-rounder');
+  assert.strictEqual(vipraj.bowlingStyle, 'Right-arm legbreak');
+  assert.strictEqual(isSpinBowlerProfile(toTournamentRecord(vipraj)), true);
+  assert.ok(vipraj.attributes.spinBowling > vipraj.attributes.paceBowling);
+
+  console.log('3. Auditing global role-attribute alignment across all 516 players...');
+  for (const p of PLAYER_PROFILES) {
+    const rec = toTournamentRecord(p);
+    if (p.role === 'Spin Bowler') {
+      assert.ok(
+        p.attributes.spinBowling > p.attributes.paceBowling && p.attributes.spinBowling >= 60,
+        `Spin Bowler ${p.name} must have primary spinBowling (${p.attributes.spinBowling} vs pace ${p.attributes.paceBowling})`
+      );
+      assert.ok(isSpinBowlerProfile(rec), `isSpinBowlerProfile must be true for ${p.name}`);
+    } else if (p.role === 'Fast Bowler') {
+      assert.ok(
+        p.attributes.paceBowling > p.attributes.spinBowling && p.attributes.paceBowling >= 60,
+        `Fast Bowler ${p.name} must have primary paceBowling (${p.attributes.paceBowling} vs spin ${p.attributes.spinBowling})`
+      );
+      assert.strictEqual(isSpinBowlerProfile(rec), false, `isSpinBowlerProfile must be false for ${p.name}`);
+    }
+    if (p.role === 'Batter' || p.role === 'Wicketkeeper Batter') {
+      assert.ok(
+        !isEligibleBowler(rec) || Math.max(p.attributes.paceBowling, p.attributes.spinBowling) >= 45,
+        `Batter/WK ${p.name} eligibility mismatch`
+      );
+      assert.ok(isEligibleWicketkeeper(rec), `Batter/WK ${p.name} should remain WK-eligible`);
+    } else {
+      assert.strictEqual(
+        isEligibleWicketkeeper(rec),
+        false,
+        `All-rounder/Bowler ${p.name} (${p.role}) must never be eligible as WK`
+      );
+    }
+  }
+
+  console.log('4. Verifying selectDefaultWicketkeeper prioritization with corrected profiles...');
+  const wkTestGroup = [
+    toTournamentRecord(PLAYER_BY_ID['p_phillips']),
+    toTournamentRecord(PLAYER_BY_ID['p_kohli']),
+    toTournamentRecord(PLAYER_BY_ID['p_salt'])
+  ];
+  const defaultWk = selectDefaultWicketkeeper(wkTestGroup);
+  assert.strictEqual(defaultWk?.playerId, 'p_salt', 'Designated WK must be preferred over pure batter/all-rounder');
+
+  console.log('5. Verifying multi-format career stats separation, dynamic DOB/age, and IPL history...');
+  const auditCounts = { VERIFIED: 0, PARTIAL: 0, REVIEW_REQUIRED: 0 };
+  for (const p of PLAYER_PROFILES) {
+    assert.ok(p.profileAuditStatus, `Missing profileAuditStatus for ${p.id}`);
+    auditCounts[p.profileAuditStatus]++;
+    if (p.profileAuditStatus === 'REVIEW_REQUIRED') {
+      assert.strictEqual(p.dateOfBirth, null, `Flagged player ${p.name} must not invent DOB`);
+      assert.strictEqual(p.age, null, `Flagged player ${p.name} must not invent age`);
+      assert.strictEqual(p.formatStats, null, `Flagged player ${p.name} must not invent stats`);
+    }
+  }
+  assert.deepStrictEqual(auditCounts, { VERIFIED: 501, PARTIAL: 3, REVIEW_REQUIRED: 12 });
+
+  // Dynamic DOB & Age precision check
+  assert.strictEqual(calculateAgeFromDob('1988-11-05', new Date('2026-11-04T00:00:00Z')), 37);
+  assert.strictEqual(calculateAgeFromDob('1988-11-05', new Date('2026-11-05T00:00:00Z')), 38);
+  assert.strictEqual(formatDateOfBirth('1988-11-05'), '05 Nov 1988');
+
+  // Format separation check: Virat Kohli (IPL vs T20I vs ODI vs Test strictly separate)
+  const kohli = PLAYER_BY_ID['p_kohli'];
+  assert.strictEqual(kohli.dateOfBirth, '1988-11-05');
+  assert.ok(kohli.formatStats?.ipl && kohli.formatStats.t20 && kohli.formatStats.odi && kohli.formatStats.test);
+  assert.notStrictEqual(kohli.formatStats.ipl.batting.runs, kohli.formatStats.t20.batting.runs);
+  assert.strictEqual(kohli.formatStats.ipl.batting.matches, 283);
+  assert.strictEqual(kohli.formatStats.t20.batting.matches, 125);
+  assert.strictEqual(kohli.formatStats.test.bowling.wickets, 0);
+  assert.strictEqual(kohli.formatStats.test.bowling.bowlingAvg, null);
+
+  // Format separation check: Abhishek Sharma (IPL + T20I populated, ODI & Test null)
+  const abhishek = PLAYER_BY_ID['p_abhishek'];
+  assert.ok(abhishek.formatStats?.ipl && abhishek.formatStats.t20);
+  assert.strictEqual(abhishek.formatStats.odi, null);
+  assert.strictEqual(abhishek.formatStats.test, null);
+
+  // Format separation check: Joshua Tongue (no IPL, T20I 0 batting innings -> batting stats null)
+  const tongue = PLAYER_BY_ID['cat_090'];
+  assert.strictEqual(tongue.formatStats?.ipl, null);
+  assert.ok(tongue.formatStats?.t20);
+  assert.strictEqual(tongue.formatStats.t20.batting.innings, 0);
+  assert.strictEqual(tongue.formatStats.t20.batting.runs, null);
+  assert.ok(tongue.formatStats.t20.bowling.wickets !== null && tongue.formatStats.t20.bowling.wickets > 0);
+  assert.strictEqual(tongue.iplFranchiseStints?.length, 0);
+
+  // Summary stats preference check (does not alter valuation)
+  const tongueSummary = getSummaryFormatStats(tongue.stats, tongue.formatStats);
+  assert.strictEqual(tongueSummary.sourceFormat, 'T20');
+  assert.strictEqual(tongueSummary.matches, 5);
+  assert.strictEqual(tongueSummary.wickets, 8);
+  assert.strictEqual(tongue.stats.matches, null, 'Baseline valuation stats must remain untouched');
+
+  // Valuation stability check: career format stats must not distort FMV computation
+  const dummyElig: SeasonEligibility = {
+    seasonId: 'MEGA_AUCTION',
+    playerId: kohli.id,
+    isEligible: true,
+    cappedStatus: 'Capped',
+    auctionSet: 'Marquee Set 1',
+    basePriceLakhs: 200,
+    priorFranchise: 'RCB',
+    eligibilityNote: 'Test'
+  };
+  const fmvWithFormatStats = computeFairMarketValueLakhs(kohli, dummyElig);
+  const fmvWithoutFormatStats = computeFairMarketValueLakhs({ ...kohli, formatStats: null }, dummyElig);
+  assert.strictEqual(fmvWithFormatStats, fmvWithoutFormatStats, 'formatStats must not alter valuation FMV');
+
+  // Chronological IPL Franchise Stints check
+  const rohit = PLAYER_BY_ID['p_rohit'];
+  assert.deepStrictEqual(
+    rohit.iplFranchiseStints?.map((s) => s.franchiseCode),
+    ['DCH', 'MI']
+  );
+  assert.strictEqual(formatSeasonRanges(rohit.iplFranchiseStints?.[0].seasons ?? []), '2008–2010');
+  assert.strictEqual(formatSeasonRanges(rohit.iplFranchiseStints?.[1].seasons ?? []), '2011–2026');
+
+  const klRahul = PLAYER_BY_ID['p_klrahul'];
+  assert.deepStrictEqual(
+    klRahul.iplFranchiseStints?.map((s) => s.franchiseCode),
+    ['RCB', 'SRH', 'RCB', 'PBKS', 'LSG', 'DC']
+  );
+
+  const rinku = PLAYER_BY_ID['p_rinku'];
+  assert.deepStrictEqual(rinku.iplFranchiseHistory, ['KKR']);
+  assert.deepStrictEqual(
+    rinku.iplFranchiseStints?.map((s) => s.franchiseCode),
+    ['KKR']
+  );
+
+  // Legacy saved season hydration check
+  const legacySquadRecord = toTournamentRecord(kohli);
+  delete legacySquadRecord.dateOfBirth;
+  delete legacySquadRecord.formatStats;
+  delete legacySquadRecord.iplFranchiseStints;
+  const mockSeason = {
+    franchises: {
+      RCB: { squad: [legacySquadRecord] }
+    }
+  } as unknown as SeasonSnapshot;
+  hydrateSeasonCareerEnrichment(mockSeason);
+  assert.strictEqual(mockSeason.franchises.RCB.squad[0].dateOfBirth, '1988-11-05');
+  assert.strictEqual(mockSeason.franchises.RCB.squad[0].formatStats?.ipl?.batting.matches, 283);
+  assert.strictEqual(mockSeason.franchises.RCB.squad[0].iplFranchiseStints?.[0].franchiseCode, 'RCB');
+
+  console.log('6. Verifying client UI source contains no external attribution copy...');
+  const clientFiles = await fs.readdir(path.resolve(process.cwd(), 'src/client/components'));
+  for (const file of clientFiles) {
+    if (!file.endsWith('.tsx')) continue;
+    const src = await fs.readFile(path.resolve(process.cwd(), 'src/client/components', file), 'utf8');
+    assert.ok(!/cricbuzz/i.test(src), `Client UI component ${file} must not contain external source branding`);
+  }
+
+  console.log('ALL playerProfileAudit checks passed!');
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+

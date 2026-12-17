@@ -15,6 +15,7 @@ import type {
   MatchControlMode,
   MatchResultSummary,
   PlayerAttributes,
+  PlayingRole,
   SeasonFranchiseSnapshot,
   SeasonSnapshot,
   TeamMatchSelection,
@@ -428,12 +429,15 @@ export function getImpactSwapOptions(
   const inInningsBreak = matchState.phase === 'INNINGS_BREAK' || currentInnings.isCompleted;
   const isCurrentlyBatting = !inInningsBreak && currentInnings.battingFranchise === teamCode;
 
+  const protectedXIIds = new Set(
+    [selection.captainId, selection.viceCaptainId, selection.wicketkeeperId].filter(Boolean)
+  );
+
   const replaceablePlayers = activePlayers.filter((p) => {
+    if (protectedXIIds.has(p.playerId)) {
+      return false;
+    }
     if (inInningsBreak) {
-      // Between innings: team about to bowl in 2nd innings must keep its designated wicketkeeper
-      if (currentInnings.battingFranchise === teamCode && p.playerId === selection.wicketkeeperId) {
-        return false;
-      }
       return true;
     }
     if (isCurrentlyBatting) {
@@ -444,9 +448,8 @@ export function getImpactSwapOptions(
       // Only swap out a player who hasn't batted yet while team is currently batting
       return Boolean(entry && !entry.isOut && entry.balls === 0);
     } else {
-      // While bowling, do not replace active bowler of current over or designated wicketkeeper
+      // While bowling, do not replace active bowler of current over
       if (p.playerId === currentInnings.currentBowlerId) return false;
-      if (p.playerId === selection.wicketkeeperId) return false;
       return true;
     }
   });
@@ -485,6 +488,40 @@ function buildComment(
   };
 }
 
+function getNaturalBattingOrderWeight(p: TournamentPlayerRecord): number {
+  if (p.tacticalTags.includes('Opener')) return 10;
+  if (p.tacticalTags.includes('Top Order')) return 20;
+  if (p.role === 'Batter' || p.role === 'Wicketkeeper Batter') {
+    return p.tacticalTags.includes('Finisher') ? 45 : 30;
+  }
+  if (p.role === 'Batting All-rounder') return 50;
+  if (p.role === 'Bowling All-rounder') return 65;
+  return 80 + (100 - getPlayerBattingRating(p)) * 0.1;
+}
+
+function insertPlayerIntoBattingOrder(
+  orderedIds: string[],
+  player: TournamentPlayerRecord,
+  team: SeasonFranchiseSnapshot
+): void {
+  if (orderedIds.includes(player.playerId)) return;
+  const newWeight = getNaturalBattingOrderWeight(player);
+  const newBat = getPlayerBattingRating(player);
+
+  let insertAt = orderedIds.length;
+  for (let i = 0; i < orderedIds.length; i++) {
+    const existing = findPlayer(team, orderedIds[i]);
+    if (!existing) continue;
+    const exWeight = getNaturalBattingOrderWeight(existing);
+    const exBat = getPlayerBattingRating(existing);
+    if (newWeight < exWeight || (Math.abs(newWeight - exWeight) < 0.01 && newBat > exBat)) {
+      insertAt = i;
+      break;
+    }
+  }
+  orderedIds.splice(insertAt, 0, player.playerId);
+}
+
 function createInningsScorecard(
   inningsNumber: 1 | 2,
   battingFranchise: FranchiseCode,
@@ -495,13 +532,21 @@ function createInningsScorecard(
   bowlingTeam: SeasonFranchiseSnapshot,
   bowlingSelection: TeamMatchSelection,
   battingActiveXIIds: string[],
-  config: TournamentSetupConfig
+  config: TournamentSetupConfig,
+  bowlingActiveXIIds: string[] = bowlingSelection.playingXIIds
 ): InningsScorecard {
   const orderedIds = battingSelection.battingOrderIds.filter((id) =>
     battingActiveXIIds.includes(id)
   );
   for (const id of battingActiveXIIds) {
-    if (!orderedIds.includes(id)) orderedIds.push(id);
+    if (!orderedIds.includes(id)) {
+      const p = findPlayer(battingTeam, id);
+      if (p) {
+        insertPlayerIntoBattingOrder(orderedIds, p, battingTeam);
+      } else {
+        orderedIds.push(id);
+      }
+    }
   }
 
   const battingCard: BatterInningsEntry[] = orderedIds.map((id, idx) => {
@@ -524,7 +569,19 @@ function createInningsScorecard(
     };
   });
 
-  const bowlingCard: BowlerInningsEntry[] = bowlingSelection.preferredBowlerIds
+  const bowlingActiveSet = new Set(bowlingActiveXIIds);
+  const initialBowlerIds = bowlingSelection.preferredBowlerIds.filter((id) =>
+    bowlingActiveSet.has(id)
+  );
+  for (const id of bowlingActiveXIIds) {
+    if (initialBowlerIds.includes(id)) continue;
+    const p = findPlayer(bowlingTeam, id);
+    if (p && isEligibleBowler(p)) {
+      initialBowlerIds.push(id);
+    }
+  }
+
+  const bowlingCard: BowlerInningsEntry[] = initialBowlerIds
     .map((id) => findPlayer(bowlingTeam, id))
     .filter((p): p is TournamentPlayerRecord => Boolean(p))
     .map((p) => ({
@@ -579,68 +636,251 @@ function createInningsScorecard(
   };
 }
 
+export interface ImpactRecommendation {
+  subIn: TournamentPlayerRecord;
+  replace: TournamentPlayerRecord;
+  usedPrimaryImpactPlayer: boolean;
+  nextInningsRole: 'BAT' | 'BOWL';
+  reason: string;
+}
+
+function getNextInningsImpactRole(
+  matchState: LiveMatchState,
+  teamCode: FranchiseCode
+): 'BAT' | 'BOWL' {
+  const currentInnings = matchState.innings[matchState.currentInningsIndex]!;
+  const inInningsBreak = matchState.phase === 'INNINGS_BREAK' || currentInnings.isCompleted;
+  if (inInningsBreak && currentInnings.inningsNumber === 1) {
+    // Team that bowled in 1st innings bats in 2nd innings; team that batted 1st bowls 2nd
+    return currentInnings.bowlingFranchise === teamCode ? 'BAT' : 'BOWL';
+  }
+  return currentInnings.battingFranchise === teamCode ? 'BAT' : 'BOWL';
+}
+
+function isSuitableImpactSubForRole(
+  player: TournamentPlayerRecord,
+  nextRole: 'BAT' | 'BOWL'
+): boolean {
+  if (nextRole === 'BAT') {
+    return (
+      player.role === 'Batter' ||
+      player.role === 'Wicketkeeper Batter' ||
+      player.role === 'Batting All-rounder'
+    );
+  }
+  return (
+    player.role === 'Fast Bowler' ||
+    player.role === 'Spin Bowler' ||
+    player.role === 'Bowling All-rounder'
+  );
+}
+
+function scoreImpactSubSuitability(
+  sub: TournamentPlayerRecord,
+  nextRole: 'BAT' | 'BOWL'
+): number {
+  if (nextRole === 'BAT') {
+    const batRating = getPlayerBattingRating(sub);
+    const roleBonus =
+      sub.role === 'Batter'
+        ? 10
+        : sub.role === 'Batting All-rounder'
+          ? 7
+          : sub.role === 'Wicketkeeper Batter'
+            ? 5
+            : 0;
+    return batRating + roleBonus;
+  }
+  const bowlRating = getPlayerBowlingRating(sub);
+  const roleBonus =
+    sub.role === 'Fast Bowler' || sub.role === 'Spin Bowler'
+      ? 10
+      : sub.role === 'Bowling All-rounder'
+        ? 6
+        : 0;
+  return bowlRating + roleBonus;
+}
+
+function scoreOutgoingReplacementCandidate(
+  sub: TournamentPlayerRecord,
+  rep: TournamentPlayerRecord,
+  nextRole: 'BAT' | 'BOWL'
+): number | null {
+  if (nextRole === 'BAT') {
+    const subBat = getPlayerBattingRating(sub);
+    const repBat = getPlayerBattingRating(rep);
+    // Avoid replacing a stronger or comparable pure batter unless swapping a tailender/bowler
+    const isSpecialistBowler = rep.role === 'Fast Bowler' || rep.role === 'Spin Bowler';
+    if (!isSpecialistBowler && subBat <= repBat + 2) {
+      return null;
+    }
+    if (isSpecialistBowler && subBat < repBat) {
+      return null;
+    }
+
+    let score = (100 - repBat) * 3.0;
+    if (isSpecialistBowler) {
+      score += 48;
+    } else if (rep.role === 'Bowling All-rounder') {
+      score += 12;
+    } else if (rep.role === 'Batting All-rounder') {
+      score -= 32;
+    } else {
+      // Pure batter / WK batter: keep batting depth unless forced by overseas rules
+      score -= 42;
+    }
+    return score;
+  }
+
+  // BOWL next innings: never replace a specialist bowler; replace an eligible batter with lowest bowling rating
+  const isSpecialistBowler = rep.role === 'Fast Bowler' || rep.role === 'Spin Bowler';
+  if (isSpecialistBowler) {
+    return null;
+  }
+
+  const subBowl = getPlayerBowlingRating(sub);
+  const repBowl = getPlayerBowlingRating(rep);
+  if (subBowl <= repBowl) {
+    return null;
+  }
+
+  let score = (100 - repBowl) * 3.0;
+  if (rep.role === 'Batter' || rep.role === 'Wicketkeeper Batter') {
+    score += 56;
+    if (!isEligibleBowler(rep)) score += 8;
+    if (rep.tacticalTags.includes('Opener') || rep.tacticalTags.includes('Top Order')) {
+      score += 5;
+    }
+  } else if (rep.role === 'Batting All-rounder') {
+    score += isEligibleBowler(rep) ? -14 : 18;
+  } else if (rep.role === 'Bowling All-rounder') {
+    score -= 48;
+  }
+  return score;
+}
+
+function buildImpactSubstitutionReason(
+  sub: TournamentPlayerRecord,
+  rep: TournamentPlayerRecord,
+  nextRole: 'BAT' | 'BOWL',
+  usedPrimary: boolean
+): string {
+  if (nextRole === 'BAT') {
+    const repBat = getPlayerBattingRating(rep);
+    const repIsSpecialistBowler = rep.role === 'Fast Bowler' || rep.role === 'Spin Bowler';
+    const incomingText = usedPrimary
+      ? `Primary Impact Batter (${sub.name})`
+      : `${sub.name} (${sub.role})`;
+    const replacedText = repIsSpecialistBowler
+      ? `specialist bowler ${rep.name} (lowest eligible batting rating ${repBat})`
+      : `${rep.name} (${rep.role}, lowest eligible batting rating ${repBat})`;
+    return `Impact Player activated: ${incomingText} brought in to strengthen the batting lineup. Replaced ${replacedText}.`;
+  }
+
+  const repBowl = getPlayerBowlingRating(rep);
+  const incomingText = usedPrimary
+    ? `Primary Impact Bowler (${sub.name})`
+    : `${sub.name} (${sub.role})`;
+  const replacedText =
+    rep.role === 'Batter' || rep.role === 'Wicketkeeper Batter'
+      ? `eligible batter ${rep.name} (lowest bowling rating ${repBowl})`
+      : `${rep.name} (${rep.role}, lowest eligible bowling rating ${repBowl})`;
+  return `Impact Player activated: ${incomingText} brought in to strengthen the bowling attack. Replaced ${replacedText}.`;
+}
+
+export function recommendImpactSubstitution(
+  matchState: LiveMatchState,
+  season: SeasonSnapshot,
+  fixture: TournamentFixture,
+  teamCode: FranchiseCode
+): ImpactRecommendation | null {
+  const options = getImpactSwapOptions(matchState, season, fixture, teamCode);
+  if (!options.canUse) return null;
+
+  const selection = getTeamSelection(fixture, teamCode);
+  const nextRole = getNextInningsImpactRole(matchState, teamCode);
+
+  const pickBestPartnerForSub = (
+    sub: TournamentPlayerRecord
+  ): { rep: TournamentPlayerRecord; score: number } | null => {
+    let best: { rep: TournamentPlayerRecord; score: number } | null = null;
+    for (const rep of options.replaceablePlayers) {
+      if (rep.playerId === sub.playerId) continue;
+      const nextOverseas =
+        options.currentOverseasCount - (rep.isOverseas ? 1 : 0) + (sub.isOverseas ? 1 : 0);
+      if (nextOverseas > options.maxOverseasInXI) continue;
+
+      const repScore = scoreOutgoingReplacementCandidate(sub, rep, nextRole);
+      if (repScore === null) continue;
+      if (!best || repScore > best.score) {
+        best = { rep, score: repScore };
+      }
+    }
+    return best;
+  };
+
+  // Priority 1: Designated Primary Impact Player, if eligible and matching next innings role
+  if (selection.primaryImpactPlayerId) {
+    const primarySub = options.eligibleSubs.find(
+      (s) => s.playerId === selection.primaryImpactPlayerId
+    );
+    if (primarySub && isSuitableImpactSubForRole(primarySub, nextRole)) {
+      const partner = pickBestPartnerForSub(primarySub);
+      if (partner) {
+        return {
+          subIn: primarySub,
+          replace: partner.rep,
+          usedPrimaryImpactPlayer: true,
+          nextInningsRole: nextRole,
+          reason: buildImpactSubstitutionReason(primarySub, partner.rep, nextRole, true)
+        };
+      }
+    }
+  }
+
+  // Priority 2: Other eligible substitutes matching the required next-innings role, ranked by suitability
+  const suitableSubs = options.eligibleSubs
+    .filter((s) => isSuitableImpactSubForRole(s, nextRole))
+    .sort((a, b) => scoreImpactSubSuitability(b, nextRole) - scoreImpactSubSuitability(a, nextRole));
+
+  for (const sub of suitableSubs) {
+    const partner = pickBestPartnerForSub(sub);
+    if (partner) {
+      return {
+        subIn: sub,
+        replace: partner.rep,
+        usedPrimaryImpactPlayer: false,
+        nextInningsRole: nextRole,
+        reason: buildImpactSubstitutionReason(sub, partner.rep, nextRole, false)
+      };
+    }
+  }
+
+  return null;
+}
+
 function decideAIImpactSubstitution(
   matchState: LiveMatchState,
   season: SeasonSnapshot,
   fixture: TournamentFixture,
   teamCode: FranchiseCode
 ): ImpactSubstitutionRecord | null {
-  const options = getImpactSwapOptions(matchState, season, fixture, teamCode);
-  if (!options.canUse) return null;
-
-  const currentInnings = matchState.innings[matchState.currentInningsIndex]!;
-  const isBatting = currentInnings.battingFranchise === teamCode;
-  const needBatter =
-    isBatting && (currentInnings.wickets >= 3 || (currentInnings.inningsNumber === 2 && (currentInnings.target ?? 0) - currentInnings.runs > 50));
-  const needBowler = !isBatting;
-
-  // Evaluate best valid (subIn, replace) pair
-  let bestScore = -1;
-  let bestPair: { sub: TournamentPlayerRecord; rep: TournamentPlayerRecord } | null = null;
-
-  for (const sub of options.eligibleSubs) {
-    const subSkill = needBatter
-      ? getPlayerBattingRating(sub)
-      : needBowler
-        ? getPlayerBowlingRating(sub)
-        : Math.max(getPlayerBattingRating(sub), getPlayerBowlingRating(sub));
-
-    for (const rep of options.replaceablePlayers) {
-      const nextOverseas =
-        options.currentOverseasCount - (rep.isOverseas ? 1 : 0) + (sub.isOverseas ? 1 : 0);
-      if (nextOverseas > options.maxOverseasInXI) continue;
-
-      const repSkill = needBatter
-        ? getPlayerBattingRating(rep)
-        : needBowler
-          ? getPlayerBowlingRating(rep)
-          : Math.min(getPlayerBattingRating(rep), getPlayerBowlingRating(rep));
-
-      const gain = subSkill - repSkill + (needBowler && isEligibleBowler(sub) && !isEligibleBowler(rep) ? 18 : 0);
-      if (gain > bestScore) {
-        bestScore = gain;
-        bestPair = { sub, rep };
-      }
-    }
-  }
-
-  if (!bestPair || bestScore < 4) return null;
+  const recommendation = recommendImpactSubstitution(matchState, season, fixture, teamCode);
+  if (!recommendation) return null;
 
   return executeImpactSubstitution(
     matchState,
     season,
     fixture,
     teamCode,
-    bestPair.sub.playerId,
-    bestPair.rep.playerId,
-    needBattingReason(isBatting, bestPair.sub.name, bestPair.rep.name)
+    recommendation.subIn.playerId,
+    recommendation.replace.playerId,
+    recommendation.reason,
+    {
+      usedPrimaryImpactPlayer: recommendation.usedPrimaryImpactPlayer,
+      nextInningsRole: recommendation.nextInningsRole
+    }
   );
-}
-
-function needBattingReason(isBatting: boolean, subName: string, repName: string): string {
-  return isBatting
-    ? `Brought in ${subName} to reinforce batting depth in place of ${repName}.`
-    : `Introduced ${subName} as an Impact bowling option replacing ${repName}.`;
 }
 
 function executeImpactSubstitution(
@@ -650,7 +890,11 @@ function executeImpactSubstitution(
   teamCode: FranchiseCode,
   subInPlayerId: string,
   replacePlayerId: string,
-  reason: string
+  reason: string,
+  meta?: {
+    usedPrimaryImpactPlayer?: boolean;
+    nextInningsRole?: 'BAT' | 'BOWL';
+  }
 ): ImpactSubstitutionRecord {
   const team = season.franchises[teamCode];
   const side = getTeamSide(fixture, teamCode);
@@ -658,6 +902,9 @@ function executeImpactSubstitution(
   const replaced = findPlayer(team, replacePlayerId);
   if (!subIn || !replaced) {
     throw new Error('Impact Player substitution references invalid squad players.');
+  }
+  if (subInPlayerId === replacePlayerId) {
+    throw new Error('Incoming and outgoing Impact Player cannot be the same player.');
   }
 
   const options = getImpactSwapOptions(matchState, season, fixture, teamCode);
@@ -671,6 +918,11 @@ function executeImpactSubstitution(
     throw new Error(`${replaced.name} cannot be replaced at this stage of the match.`);
   }
 
+  const activeBefore = getActiveTeamXIIds(matchState, fixture, teamCode);
+  if (activeBefore.includes(subInPlayerId)) {
+    throw new Error(`${subIn.name} is already active in the Playing XI.`);
+  }
+
   const nextOverseas =
     options.currentOverseasCount - (replaced.isOverseas ? 1 : 0) + (subIn.isOverseas ? 1 : 0);
   if (nextOverseas > options.maxOverseasInXI) {
@@ -679,41 +931,69 @@ function executeImpactSubstitution(
     );
   }
 
+  const selection = getTeamSelection(fixture, teamCode);
   const currentInnings = matchState.innings[matchState.currentInningsIndex]!;
-  const overText = formatOversFromBalls(currentInnings.legalBalls);
+  const inInningsBreak = matchState.phase === 'INNINGS_BREAK' || currentInnings.isCompleted;
+  const recordInningsNumber: 1 | 2 =
+    inInningsBreak && currentInnings.inningsNumber === 1 ? 2 : currentInnings.inningsNumber;
+  const overText =
+    inInningsBreak && currentInnings.inningsNumber === 1
+      ? '0.0'
+      : formatOversFromBalls(currentInnings.legalBalls);
+
+  const usedPrimary =
+    meta?.usedPrimaryImpactPlayer ?? selection.primaryImpactPlayerId === subIn.playerId;
+  const nextRole = meta?.nextInningsRole ?? getNextInningsImpactRole(matchState, teamCode);
 
   const record: ImpactSubstitutionRecord = {
     franchiseCode: teamCode,
-    inningsNumber: currentInnings.inningsNumber,
+    inningsNumber: recordInningsNumber,
     subInPlayerId: subIn.playerId,
     subInPlayerName: subIn.name,
+    subInRole: subIn.role,
     replacedPlayerId: replaced.playerId,
     replacedPlayerName: replaced.name,
+    replacedRole: replaced.role,
     overText,
-    reason
+    reason,
+    usedPrimaryImpactPlayer: usedPrimary,
+    nextInningsRole: nextRole
   };
 
   matchState.impactSubUsed[side] = record;
   matchState.impactPromptShown[side] = true;
 
   // Update activeXI & battingCard if substituted while batting in a live innings
-  if (!currentInnings.isCompleted && currentInnings.battingFranchise === teamCode) {
+  if (!inInningsBreak && currentInnings.battingFranchise === teamCode) {
     const xiIdx = currentInnings.activeXIIds.indexOf(replaced.playerId);
     if (xiIdx !== -1) currentInnings.activeXIIds[xiIdx] = subIn.playerId;
 
     const orderIdx = currentInnings.battingOrderIds.indexOf(replaced.playerId);
-    if (orderIdx !== -1) currentInnings.battingOrderIds[orderIdx] = subIn.playerId;
+    if (orderIdx !== -1) {
+      currentInnings.battingOrderIds.splice(orderIdx, 1);
+      if (isSuitableImpactSubForRole(subIn, 'BAT')) {
+        insertPlayerIntoBattingOrder(currentInnings.battingOrderIds, subIn, team);
+      } else {
+        currentInnings.battingOrderIds.splice(orderIdx, 0, subIn.playerId);
+      }
+    }
 
     const cardIdx = currentInnings.battingCard.findIndex(
       (b) => b.playerId === replaced.playerId
     );
-    if (cardIdx !== -1 && !currentInnings.battingCard[cardIdx].isOut && currentInnings.battingCard[cardIdx].balls === 0) {
-      currentInnings.battingCard[cardIdx] = {
+    if (
+      cardIdx !== -1 &&
+      !currentInnings.battingCard[cardIdx].isOut &&
+      currentInnings.battingCard[cardIdx].balls === 0
+    ) {
+      currentInnings.battingCard.splice(cardIdx, 1);
+      const newOrderPos = currentInnings.battingOrderIds.indexOf(subIn.playerId);
+      const newEntry: BatterInningsEntry = {
         playerId: subIn.playerId,
         name: subIn.name,
         role: subIn.role,
         isOverseas: subIn.isOverseas,
-        battingPosition: currentInnings.battingCard[cardIdx].battingPosition,
+        battingPosition: newOrderPos !== -1 ? newOrderPos + 1 : cardIdx + 1,
         runs: 0,
         balls: 0,
         fours: 0,
@@ -724,61 +1004,75 @@ function executeImpactSubstitution(
         bowlerId: null,
         fielderId: null
       };
+      const insertCardIdx =
+        newOrderPos !== -1
+          ? Math.min(newOrderPos, currentInnings.battingCard.length)
+          : cardIdx;
+      currentInnings.battingCard.splice(insertCardIdx, 0, newEntry);
+      currentInnings.battingCard.forEach((b, idx) => {
+        b.battingPosition = idx + 1;
+      });
     }
-  } else if (!currentInnings.isCompleted && isEligibleBowler(subIn)) {
-    ensureBowlerCardEntry(currentInnings, subIn);
+  } else if (!inInningsBreak) {
+    // Bowling side live swap: remove unused bowler card entry for replaced player if never bowled, add subIn if eligible bowler
+    const repBowlIdx = currentInnings.bowlingCard.findIndex(
+      (b) =>
+        b.playerId === replaced.playerId &&
+        b.legalBalls === 0 &&
+        b.wides === 0 &&
+        b.noBalls === 0
+    );
+    if (repBowlIdx !== -1) {
+      currentInnings.bowlingCard.splice(repBowlIdx, 1);
+    }
+    if (isEligibleBowler(subIn)) {
+      ensureBowlerCardEntry(currentInnings, subIn);
+    }
   }
 
   matchState.commentary.push(
     buildComment(
       matchState,
-      currentInnings.inningsNumber,
+      recordInningsNumber,
       overText,
       'INFO',
-      `IMPACT SUB (${teamCode}): ${subIn.name} replaces ${replaced.name}. ${reason}`,
-      `${currentInnings.runs}/${currentInnings.wickets}`
+      `IMPACT SUB (${teamCode}): ${subIn.name} (${subIn.role}) replaces ${replaced.name} (${replaced.role}). ${reason}`,
+      inInningsBreak ? `${currentInnings.runs}/${currentInnings.wickets}` : `${currentInnings.runs}/${currentInnings.wickets}`
     )
   );
 
   return record;
 }
 
-function shouldAIStepTriggerImpact(
+function evaluateSecondInningsStartAIImpactPlayers(
   matchState: LiveMatchState,
-  innings: InningsScorecard,
-  code: FranchiseCode,
-  totalOvers: number
-): boolean {
-  const overNum = Math.floor(innings.legalBalls / 6);
-  const runRate = innings.legalBalls > 0 ? innings.runs / (innings.legalBalls / 6) : 0;
-  const seedHash =
-    ((matchState.rngState ^ (code.charCodeAt(0) * 73856093) ^ ((code.charCodeAt(1) || 65) * 19349663)) >>>
-      0) %
-    100;
+  season: SeasonSnapshot,
+  fixture: TournamentFixture
+): void {
+  const config = season.tournamentConfig;
+  if (!config.impactPlayerEnabled) return;
 
-  if (code === innings.battingFranchise) {
-    // Batting team strategic triggers: early collapse, chase urgency, or varied death-overs finisher deployment
-    if (innings.wickets >= 3) return true;
-    if (innings.wickets >= 2 && overNum <= 5) return true;
-    if (innings.inningsNumber === 2 && innings.target !== null && overNum >= 6) {
-      const ballsLeft = Math.max(1, innings.maxBalls - innings.legalBalls);
-      const rrr = ((innings.target - innings.runs) / ballsLeft) * 6;
-      if (rrr >= 10.2) return true;
-    }
-    const finisherOverThreshold = Math.max(8, totalOvers - 8 + (seedHash % 4));
-    return overNum >= finisherOverThreshold;
-  }
+  const inn1 = matchState.innings[0];
+  if (!inn1 || !inn1.isCompleted || matchState.innings[1]) return;
 
-  // Bowling team strategic triggers: defending low total early, powerplay leaks, or varied middle/death bowling surge
-  if (innings.inningsNumber === 2) {
-    const startBowlWindow = seedHash % 3; // Over 0, 1, or 2
-    if (innings.target !== null && innings.target <= 170 && overNum === startBowlWindow) {
-      return true;
-    }
+  // At innings break / start of 2nd innings: evaluate bowling-2nd and batting-2nd teams independently
+  const sidesForSecondInnings: FranchiseCode[] = [
+    inn1.bowlingFranchise, // Will BAT in 2nd innings
+    inn1.battingFranchise  // Will BOWL in 2nd innings
+  ];
+
+  for (const code of sidesForSecondInnings) {
+    const side = getTeamSide(fixture, code);
+    if (matchState.impactSubUsed[side]) continue;
+
+    const isHumanManual =
+      isTeamHumanControlled(matchState, code) &&
+      !matchState.controlSettings.autoImpactPlayer &&
+      !matchState.controlSettings.fullAutoMatch;
+    if (isHumanManual) continue;
+
+    decideAIImpactSubstitution(matchState, season, fixture, code);
   }
-  if (overNum >= 3 && overNum <= 6 && runRate >= 10.5) return true;
-  const bowlWindowStart = Math.min(Math.max(4, Math.ceil(totalOvers * 0.3) + (seedHash % 7)), totalOvers - 2);
-  return overNum >= bowlWindowStart;
 }
 
 function evaluateStrategicAIImpactPlayers(
@@ -790,7 +1084,8 @@ function evaluateStrategicAIImpactPlayers(
   if (!config.impactPlayerEnabled) return;
 
   const innings = matchState.innings[matchState.currentInningsIndex]!;
-  if (innings.isCompleted || innings.legalBalls % 6 !== 0) return;
+  // Normal AI substitution happens at the start of the 2nd innings, never unnecessarily in 1st innings
+  if (innings.inningsNumber !== 2 || innings.isCompleted || innings.legalBalls % 6 !== 0) return;
 
   const sidesToCheck: FranchiseCode[] = [innings.bowlingFranchise, innings.battingFranchise];
 
@@ -804,10 +1099,6 @@ function evaluateStrategicAIImpactPlayers(
       !matchState.controlSettings.autoImpactPlayer &&
       !matchState.controlSettings.fullAutoMatch;
     if (isHumanManual) continue;
-
-    if (!shouldAIStepTriggerImpact(matchState, innings, code, config.oversPerInnings)) {
-      continue;
-    }
 
     const opts = getImpactSwapOptions(matchState, season, fixture, code);
     if (!opts.canUse) continue;
@@ -1002,7 +1293,8 @@ export function createLiveMatchState(
     bowlTeam,
     bowlSel,
     batSel.playingXIIds,
-    season.tournamentConfig
+    season.tournamentConfig,
+    bowlSel.playingXIIds
   );
 
   const opener1 = findPlayer(batTeam, innings1.strikerId ?? '')?.name ?? 'Opener 1';
@@ -1064,6 +1356,9 @@ export function startSecondInnings(
   }
   if (matchState.innings[1]) return;
 
+  // Ensure AI teams finalize start-of-2nd-innings Impact Player decisions before 2nd innings XI/cards initialize
+  evaluateSecondInningsStartAIImpactPlayers(matchState, season, fixture);
+
   const battingSecond = inn1.bowlingFranchise;
   const bowlingSecond = inn1.battingFranchise;
   const target = inn1.runs + 1;
@@ -1073,6 +1368,7 @@ export function startSecondInnings(
   const batSel = getTeamSelection(fixture, battingSecond);
   const bowlSel = getTeamSelection(fixture, bowlingSecond);
   const batActiveXI = getActiveTeamXIIds(matchState, fixture, battingSecond);
+  const bowlActiveXI = getActiveTeamXIIds(matchState, fixture, bowlingSecond);
 
   const innings2 = createInningsScorecard(
     2,
@@ -1084,7 +1380,8 @@ export function startSecondInnings(
     bowlTeam,
     bowlSel,
     batActiveXI,
-    season.tournamentConfig
+    season.tournamentConfig,
+    bowlActiveXI
   );
 
   matchState.currentInningsIndex = 1;
@@ -1830,6 +2127,7 @@ export function resolveSingleDelivery(
           scoreStr
         )
       );
+      evaluateSecondInningsStartAIImpactPlayers(matchState, season, fixture);
     } else {
       finalizeMatchOutcome(matchState, season, fixture);
     }

@@ -1,5 +1,9 @@
 import assert from 'node:assert';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import type { AuctionConfig, AuctionSpeed, AuctionState } from '../src/shared/types.ts';
 import {
   advanceToNextLot,
@@ -45,8 +49,25 @@ export async function runAuctionTimerExtensionTests(options?: {
 }): Promise<{ name: string; passed: boolean; error?: string }> {
   const suiteName = 'Auction Bid Timer Extension (Anti-Sniping) Tests';
   const createdIds: string[] = [];
+  const prevDataDir = process.env.IPL_DATA_DIR;
+  const prevDisableAutoListen = process.env.IPL_DISABLE_AUTO_LISTEN;
+  let isolatedTempDir: string | null = null;
+  let ephemeralServer: http.Server | null = null;
 
   try {
+    let resolvedServerBaseUrl = options?.serverBaseUrl;
+    if (!resolvedServerBaseUrl) {
+      isolatedTempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ipl-timer-ext-test-'));
+      process.env.IPL_DATA_DIR = isolatedTempDir;
+      process.env.IPL_DISABLE_AUTO_LISTEN = '1';
+      const { app } = await import('../server.ts');
+      ephemeralServer = http.createServer(app);
+      await new Promise<void>((resolve) => ephemeralServer!.listen(0, '127.0.0.1', resolve));
+      const addr = ephemeralServer.address();
+      if (addr && typeof addr === 'object') {
+        resolvedServerBaseUrl = `http://127.0.0.1:${addr.port}`;
+      }
+    }
     // ------------------------------------------------------------------
     // Scenarios 1-6: Fast mode (max 5s, extension +3s) exact table checks
     // ------------------------------------------------------------------
@@ -321,7 +342,7 @@ export async function runAuctionTimerExtensionTests(options?: {
     // ------------------------------------------------------------------
     // Scenarios 10, 11, 13, 14, 15 + Race conditions via live HTTP Server
     // ------------------------------------------------------------------
-    const baseUrl = options?.serverBaseUrl ?? 'http://localhost:3000';
+    const baseUrl = resolvedServerBaseUrl ?? 'http://localhost:3000';
     let serverReachable = false;
     try {
       const health = await fetch(`${baseUrl}/api/health`);
@@ -329,6 +350,7 @@ export async function runAuctionTimerExtensionTests(options?: {
     } catch {
       serverReachable = false;
     }
+    assert.strictEqual(serverReachable, true, 'Isolated test server must be reachable');
 
     if (serverReachable) {
       // Create isolated FAST auction via API
@@ -431,17 +453,54 @@ export async function runAuctionTimerExtensionTests(options?: {
       }
 
       // Advance ticks until current lot ends (SOLD or UNSOLD), then test Scenario 15 late HTTP bid
+      const lotPlayerId = liveState.currentPlayer!.id;
+      const MAX_LOT_TICKS = 180;
       let safety = 0;
-      while (liveState.phase !== 'SOLD' && liveState.phase !== 'UNSOLD' && safety < 25) {
+      while (liveState.phase !== 'SOLD' && liveState.phase !== 'UNSOLD' && safety < MAX_LOT_TICKS) {
+        const prevBid = liveState.currentBidLakhs;
+        const prevCountdown = liveState.countdownSeconds;
         const tResp = await fetch(`${baseUrl}/api/auctions/${auctionId}/tick`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({})
         });
+        assert.strictEqual(tResp.status, 200);
         liveState = ((await tResp.json()) as { state: AuctionState }).state;
         safety++;
+
+        if (liveState.phase !== 'SOLD' && liveState.phase !== 'UNSOLD') {
+          const bidRaised = liveState.currentBidLakhs > prevBid;
+          const timerDecreased = liveState.countdownSeconds < prevCountdown;
+          assert.ok(
+            bidRaised || timerDecreased,
+            `Lot must make monotonic progress on every tick (tick=${safety}, bid=${prevBid}->${liveState.currentBidLakhs}, timer=${prevCountdown}->${liveState.countdownSeconds})`
+          );
+          if (bidRaised) {
+            assert.strictEqual(
+              liveState.countdownSeconds,
+              Math.min(prevCountdown + BID_EXTENSION_SECONDS, liveState.maxCountdownSeconds),
+              'AI bid during lot resolution must extend timer by +3s capped at maxCountdownSeconds'
+            );
+          }
+        }
       }
-      assert.ok(liveState.phase === 'SOLD' || liveState.phase === 'UNSOLD', 'Lot should conclude');
+      assert.ok(
+        liveState.phase === 'SOLD' || liveState.phase === 'UNSOLD',
+        `Lot should conclude cleanly within ${MAX_LOT_TICKS} ticks (stopped after ${safety} ticks in phase=${liveState.phase})`
+      );
+      assert.strictEqual(liveState.countdownSeconds, 0, 'Concluded lot countdown must reach 0');
+
+      const matchingSoldRecords = liveState.soldPlayers.filter((s) => s.player.id === lotPlayerId);
+      const owningFranchises = Object.values(liveState.franchises).filter((f) =>
+        f.squad.some((p) => p.playerId === lotPlayerId)
+      );
+      if (liveState.phase === 'SOLD') {
+        assert.strictEqual(matchingSoldRecords.length, 1, 'Sold player must appear once in soldPlayers');
+        assert.strictEqual(owningFranchises.length, 1, 'Sold player must belong to exactly one franchise');
+      } else {
+        assert.strictEqual(matchingSoldRecords.length, 0, 'Unsold player must not appear in soldPlayers');
+        assert.strictEqual(owningFranchises.length, 0, 'Unsold player must not belong to any franchise');
+      }
 
       const lateHttpBid = await fetch(`${baseUrl}/api/auctions/${auctionId}/bid`, {
         method: 'POST',
@@ -542,6 +601,16 @@ export async function runAuctionTimerExtensionTests(options?: {
         // ignore cleanup error
       }
     }
+    if (ephemeralServer) {
+      await new Promise<void>((resolve) => ephemeralServer!.close(() => resolve()));
+    }
+    if (isolatedTempDir) {
+      await fs.rm(isolatedTempDir, { recursive: true, force: true }).catch(() => {});
+    }
+    if (prevDataDir === undefined) delete process.env.IPL_DATA_DIR;
+    else process.env.IPL_DATA_DIR = prevDataDir;
+    if (prevDisableAutoListen === undefined) delete process.env.IPL_DISABLE_AUTO_LISTEN;
+    else process.env.IPL_DISABLE_AUTO_LISTEN = prevDisableAutoListen;
   }
 }
 

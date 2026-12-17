@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { AuctionPlayer, AuctionState, DataOrigin, PlayingRole } from '../../shared/types.ts';
+import { getDynamicPlayerAge } from '../../shared/playerProfileUtils.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 import { api } from '../api.ts';
 import { PlayerDetailModal } from './PlayerDetailModal.tsx';
@@ -143,6 +144,11 @@ export function AuctionPlayerPoolView({ auctionState, onBack }: AuctionPlayerPoo
           p.nationality.toLowerCase().includes(q) ||
           p.eligibility.auctionSet.toLowerCase().includes(q) ||
           p.iplFranchiseHistory.some((team) => team.toLowerCase().includes(q)) ||
+          (p.iplFranchiseStints ?? []).some(
+            (st) =>
+              st.franchiseCode.toLowerCase().includes(q) ||
+              st.franchiseName.toLowerCase().includes(q)
+          ) ||
           p.battingStyle.toLowerCase().includes(q) ||
           p.bowlingStyle.toLowerCase().includes(q);
         if (!hit) return false;
@@ -163,7 +169,9 @@ export function AuctionPlayerPoolView({ auctionState, onBack }: AuctionPlayerPoo
             Auction Player Pool ({players.length} Players · {availableSets.length} Sets)
           </h1>
           <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-slate-400">
-            Browse all 519 cricketers across the 48 ordered auction sets. Filter by role, nationality, base price, and real-time auction status. Click any player for complete career stats and scouting attributes.
+            {loading
+              ? 'Loading the Mega Auction registry and ordered auction sets. Filter by role, nationality, base price, and real-time auction status.'
+              : `Browse all ${players.length} cricketers across the ${availableSets.length} ordered auction sets. Filter by role, nationality, base price, and real-time auction status. Click any player for complete career stats and scouting attributes.`}
           </p>
         </div>
 
@@ -188,7 +196,7 @@ export function AuctionPlayerPoolView({ auctionState, onBack }: AuctionPlayerPoo
             <span>Prev Set</span>
           </button>
           <span className="font-display text-sm font-bold text-amber-400 px-2">
-            {selectedSet === 'ALL' ? 'All 48 Auction Sets' : selectedSet}
+            {selectedSet === 'ALL' ? `All ${availableSets.length} Auction Sets` : selectedSet}
           </span>
           <button
             type="button"
@@ -298,6 +306,7 @@ export function AuctionPlayerPoolView({ auctionState, onBack }: AuctionPlayerPoo
                 <tr>
                   <th className="px-4 py-3 font-medium whitespace-nowrap">List Sr.</th>
                   <th className="px-4 py-3 font-medium whitespace-nowrap">Player Name</th>
+                  <th className="px-4 py-3 text-right font-medium whitespace-nowrap">Age</th>
                   <th className="px-4 py-3 font-medium whitespace-nowrap">Specialism</th>
                   <th className="px-4 py-3 font-medium whitespace-nowrap">Nationality</th>
                   <th className="px-4 py-3 font-medium whitespace-nowrap">Batting / Bowling Style</th>
@@ -321,6 +330,9 @@ export function AuctionPlayerPoolView({ auctionState, onBack }: AuctionPlayerPoo
                       </td>
                       <td className="px-4 py-3 font-semibold text-white whitespace-nowrap">
                         {p.name}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-slate-300 tabular-nums whitespace-nowrap">
+                        {getDynamicPlayerAge(p) ?? '—'}
                       </td>
                       <td className="px-4 py-3 text-slate-200 whitespace-nowrap">{p.role}</td>
                       <td className="px-4 py-3 text-slate-300 whitespace-nowrap">

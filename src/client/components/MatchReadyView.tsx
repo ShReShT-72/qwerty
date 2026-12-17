@@ -5,8 +5,10 @@ import {
   Play,
   ShieldCheck,
   Sparkles,
-  Trophy
+  Trophy,
+  X
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { IPL_VENUES, VENUE_BY_ID } from '../../data/venues.ts';
 import {
@@ -15,6 +17,7 @@ import {
   getPlayerBowlingRating
 } from '../../engine/matchPrepEngine.ts';
 import type {
+  FranchiseCode,
   SeasonFranchiseSnapshot,
   SeasonSnapshot,
   TeamMatchSelection,
@@ -29,11 +32,168 @@ interface MatchReadyViewProps {
   fixture: TournamentFixture;
   busy: boolean;
   onStartMatch: () => Promise<void>;
-  onEditPlayingXI: () => Promise<void>;
+  onEditPlayingXI: (franchiseCode?: FranchiseCode) => Promise<void>;
   onBackToFixtures: () => void;
   onBackToDashboard: () => void;
   onSaveGame?: () => void | Promise<void>;
   savingPortable?: boolean;
+}
+
+export function EditPlayingXIPromptModal({
+  open,
+  season,
+  fixture,
+  busy,
+  onSelectFranchise,
+  onClose
+}: {
+  open: boolean;
+  season: SeasonSnapshot;
+  fixture: TournamentFixture;
+  busy: boolean;
+  onSelectFranchise: (code: FranchiseCode) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, busy, onClose]);
+
+  if (!open) return null;
+
+  const prep = fixture.preparation;
+  const homeTeam = season.franchises[fixture.homeFranchise];
+  const awayTeam = season.franchises[fixture.awayFranchise];
+
+  const controlledCode =
+    prep?.controlMode === 'AI_SIMULATE_BOTH'
+      ? null
+      : prep?.controlledFranchise ??
+        (homeTeam.isHuman ? homeTeam.code : awayTeam.isHuman ? awayTeam.code : null);
+
+  const userIsHome = controlledCode === fixture.homeFranchise;
+  const userIsAway = controlledCode === fixture.awayFranchise;
+  const hasSingleControlledSide = userIsHome || userIsAway;
+
+  const primaryTeam = userIsAway ? awayTeam : homeTeam;
+  const secondaryTeam = userIsAway ? homeTeam : awayTeam;
+
+  const primaryLabel = hasSingleControlledSide ? 'My Playing XI' : 'Home Playing XI';
+  const secondaryLabel = hasSingleControlledSide ? "Opponent's Playing XI" : 'Away Playing XI';
+
+  const getCountLabel = (code: FranchiseCode) => {
+    const sel = code === fixture.homeFranchise ? prep?.homeSelection : prep?.awaySelection;
+    const count = sel?.playingXIIds.length ?? 0;
+    const cap =
+      sel?.captainId && season.franchises[code]?.squad.find((p) => p.playerId === sel.captainId)?.name;
+    return cap ? `${count} players · Capt: ${cap}` : `${count} players selected`;
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+      onClick={() => {
+        if (!busy) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-xi-prompt-title"
+    >
+      <div
+        className="w-full max-w-lg rounded-xl border border-white/15 bg-[#0B111E] p-6 space-y-5 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
+          <div>
+            <p className="text-[11px] font-semibold tracking-wider text-amber-400">
+              MATCH #{fixture.matchNumber} · {fixture.homeFranchise} vs {fixture.awayFranchise}
+            </p>
+            <h2
+              id="edit-xi-prompt-title"
+              className="mt-1 font-display text-2xl font-extrabold text-white"
+            >
+              Which Playing XI do you want to edit?
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Choose whether to adjust your own lineup or customize the opponent&apos;s Playing XI before starting the match.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="rounded-lg border border-white/15 p-1.5 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer shrink-0"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            disabled={busy}
+            data-testid="edit-my-xi-option"
+            onClick={() => onSelectFranchise(primaryTeam.code)}
+            className="flex flex-col items-start gap-3 rounded-xl border border-amber-400/35 bg-[#050811] p-4 text-left hover:border-amber-400 hover:bg-amber-500/[0.06] disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between w-full gap-2">
+              <FranchiseEmblem code={primaryTeam.code} size="sm" />
+              <span className="text-[11px] font-semibold text-amber-400 whitespace-nowrap">
+                {primaryLabel}
+              </span>
+            </div>
+            <div className="min-w-0 w-full">
+              <p className="font-display text-lg font-bold text-white truncate">
+                {primaryTeam.name}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-400 truncate tabular-nums">
+                {getCountLabel(primaryTeam.code)}
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            data-testid="edit-opponent-xi-option"
+            onClick={() => onSelectFranchise(secondaryTeam.code)}
+            className="flex flex-col items-start gap-3 rounded-xl border border-sky-400/35 bg-[#050811] p-4 text-left hover:border-sky-400 hover:bg-sky-500/[0.06] disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between w-full gap-2">
+              <FranchiseEmblem code={secondaryTeam.code} size="sm" />
+              <span className="text-[11px] font-semibold text-sky-400 whitespace-nowrap">
+                {secondaryLabel}
+              </span>
+            </div>
+            <div className="min-w-0 w-full">
+              <p className="font-display text-lg font-bold text-white truncate">
+                {secondaryTeam.name}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-400 truncate tabular-nums">
+                {getCountLabel(secondaryTeam.code)}
+              </p>
+            </div>
+          </button>
+        </div>
+
+        <div className="flex justify-end border-t border-white/[0.08] pt-4">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            className="rounded-lg border border-white/15 bg-[#050811] px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-white/10 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function TeamLineupPanel({
@@ -211,12 +371,24 @@ export function MatchReadyView({
   onSaveGame,
   savingPortable = false
 }: MatchReadyViewProps) {
+  const [showEditPrompt, setShowEditPrompt] = useState(false);
   const prep = fixture.preparation;
   const homeTeam = season.franchises[fixture.homeFranchise];
   const awayTeam = season.franchises[fixture.awayFranchise];
   const venue = VENUE_BY_ID[fixture.venueId] ?? IPL_VENUES[0];
 
+  const handleChooseEditTarget = (code: FranchiseCode) => {
+    setShowEditPrompt(false);
+    void onEditPlayingXI(code);
+  };
+
   if (!prep || !prep.homeSelection.isConfirmed || !prep.awaySelection.isConfirmed) {
+    const unconfirmedCode =
+      prep && !prep.homeSelection.isConfirmed
+        ? fixture.homeFranchise
+        : prep && !prep.awaySelection.isConfirmed
+          ? fixture.awayFranchise
+          : undefined;
     return (
       <div className="mx-auto max-w-3xl px-4 py-12 text-center space-y-4">
         <h1 className="font-display text-3xl font-extrabold text-white">
@@ -227,7 +399,7 @@ export function MatchReadyView({
         </p>
         <button
           type="button"
-          onClick={() => void onEditPlayingXI()}
+          onClick={() => void onEditPlayingXI(unconfirmedCode)}
           className="rounded-lg bg-amber-500 px-5 py-2.5 text-xs font-extrabold text-slate-950 cursor-pointer"
         >
           Go to Playing XI Selection
@@ -269,8 +441,8 @@ export function MatchReadyView({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void onEditPlayingXI()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B111E] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer"
+            onClick={() => setShowEditPrompt(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B111E] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Edit3 className="h-3.5 w-3.5" />
             Edit Playing XI
@@ -364,6 +536,15 @@ export function MatchReadyView({
           impactEnabled={season.tournamentConfig.impactPlayerEnabled}
         />
       </div>
+
+      <EditPlayingXIPromptModal
+        open={showEditPrompt}
+        season={season}
+        fixture={fixture}
+        busy={busy}
+        onSelectFranchise={handleChooseEditTarget}
+        onClose={() => setShowEditPrompt(false)}
+      />
     </div>
   );
 }

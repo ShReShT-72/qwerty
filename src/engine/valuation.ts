@@ -10,6 +10,7 @@ import type {
 } from '../shared/types.ts';
 import { FRANCHISE_BY_CODE } from '../data/franchises.ts';
 import { VENUE_BY_ID } from '../data/venues.ts';
+import { getSquadCompositionRequirements, getSquadRoleCounts } from './squadOptimizer.ts';
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -568,17 +569,242 @@ export function computeFranchiseWillingness(
   // 1. Squad needs & role gap evaluation
   const analysis = franchise.analysis;
   const quotas = strategy.targetRoleQuotas;
+  const counts = getSquadRoleCounts(franchise.squad);
+  const reqs = getSquadCompositionRequirements(franchise.code, config);
+
+  const wkGap = Math.max(0, reqs.minWicketkeepers - counts.wicketkeepers);
+  const batGap = Math.max(0, reqs.minBatters - counts.batters);
+  const arGap = Math.max(0, reqs.minAllRounders - counts.allRounders);
+  const paceGap = Math.max(0, reqs.minPaceBowlers - counts.purePaceBowlers);
+  const spinGap = Math.max(0, reqs.minSpinBowlers - counts.pureSpinBowlers);
+  const flexBowlerGap = Math.max(
+    0,
+    reqs.minSpecialistBowlers - counts.specialistBowlers - paceGap - spinGap
+  );
+  const bowlerGapTotal = paceGap + spinGap + flexBowlerGap;
+  const totalMandatoryGaps = wkGap + batGap + arGap + bowlerGapTotal;
+
+  const slotsLeftToMinBeforeCap = Math.max(0, config.minSquadSize - counts.totalPlayers);
+  const isUrgentFillEndgame =
+    slotsLeftToMinBeforeCap >= Math.max(1, remainingPoolPlayers.length - 4);
+
+  let totalLeagueWkNeed = 0;
+  let totalLeagueBatNeed = 0;
+  let totalLeagueArNeed = 0;
+  let totalLeaguePaceNeed = 0;
+  let totalLeagueSpinNeed = 0;
+  let totalLeagueBowlerNeed = 0;
+  for (const f of Object.values(allFranchises)) {
+    if (f.squad.length >= config.maxSquadSize) continue;
+    const fReqs = getSquadCompositionRequirements(f.code, config);
+    const fCounts = getSquadRoleCounts(f.squad);
+    totalLeagueWkNeed += Math.max(0, fReqs.minWicketkeepers - fCounts.wicketkeepers);
+    totalLeagueBatNeed += Math.max(0, fReqs.minBatters - fCounts.batters);
+    totalLeagueArNeed += Math.max(0, fReqs.minAllRounders - fCounts.allRounders);
+    const fPace = Math.max(0, fReqs.minPaceBowlers - fCounts.purePaceBowlers);
+    const fSpin = Math.max(0, fReqs.minSpinBowlers - fCounts.pureSpinBowlers);
+    const fFlex = Math.max(
+      0,
+      fReqs.minSpecialistBowlers - fCounts.specialistBowlers - fPace - fSpin
+    );
+    totalLeaguePaceNeed += fPace;
+    totalLeagueSpinNeed += fSpin;
+    totalLeagueBowlerNeed += fPace + fSpin + fFlex;
+  }
+
+  let remainingWKs = 0;
+  let remainingBatters = 0;
+  let remainingARs = 0;
+  let remainingPace = 0;
+  let remainingSpin = 0;
+  for (const rp of remainingPoolPlayers) {
+    if (rp.role === 'Wicketkeeper Batter') remainingWKs++;
+    else if (rp.role === 'Batter') remainingBatters++;
+    else if (rp.role === 'Batting All-rounder' || rp.role === 'Bowling All-rounder') remainingARs++;
+    else if (rp.role === 'Fast Bowler') remainingPace++;
+    else if (rp.role === 'Spin Bowler') remainingSpin++;
+  }
+  const remainingBowlers = remainingPace + remainingSpin;
+
+  // Prevent any franchise from hoarding 4+ wicketkeepers while building balanced squads
+  if (player.role === 'Wicketkeeper Batter' && counts.wicketkeepers >= reqs.minWicketkeepers) {
+    const emergencyEndgameNoOtherChoice =
+      totalLeagueWkNeed === 0 &&
+      totalMandatoryGaps === 0 &&
+      slotsLeftToMinBeforeCap >= Math.max(1, remainingPoolPlayers.length - 1);
+    if (!emergencyEndgameNoOtherChoice) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: ['Wicketkeeper quota (3) already filled'],
+        urgencyScore: 0
+      };
+    }
+  }
+
+  const fillsMandatoryGap =
+    (player.role === 'Wicketkeeper Batter' && wkGap > 0) ||
+    (player.role === 'Batter' && batGap > 0) ||
+    ((player.role === 'Batting All-rounder' || player.role === 'Bowling All-rounder') &&
+      arGap > 0) ||
+    (player.role === 'Fast Bowler' && (paceGap > 0 || flexBowlerGap > 0)) ||
+    (player.role === 'Spin Bowler' && (spinGap > 0 || flexBowlerGap > 0));
+
+  // Reserve remaining min-squad slots strictly for unfilled mandatory roles
+  if (
+    !fillsMandatoryGap &&
+    (slotsLeftToMinBeforeCap > 0
+      ? slotsLeftToMinBeforeCap - 1 < totalMandatoryGaps
+      : totalMandatoryGaps > 0)
+  ) {
+    return {
+      willingnessLakhs: 0,
+      fitReasons: ['Reserving remaining squad slots for required role balance'],
+      urgencyScore: 0
+    };
+  }
+
+  // Protect scarce non-WK roles so satisfied teams don't starve other franchises of minimum role quotas
+  const trueEndgameNoOtherChoice =
+    totalMandatoryGaps === 0 &&
+    slotsLeftToMinBeforeCap >= Math.max(1, remainingPoolPlayers.length - 1);
+
+  if (!trueEndgameNoOtherChoice) {
+    if (
+      player.role === 'Batter' &&
+      counts.batters >= reqs.minBatters &&
+      totalLeagueBatNeed > 0 &&
+      remainingBatters <=
+        totalLeagueBatNeed + (counts.batters >= reqs.targetBatters ? 12 : 4)
+    ) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: ['Preserving batters for league balance'],
+        urgencyScore: 0
+      };
+    }
+    if (
+      (player.role === 'Batting All-rounder' || player.role === 'Bowling All-rounder') &&
+      counts.allRounders >= reqs.minAllRounders &&
+      totalLeagueArNeed > 0 &&
+      remainingARs <=
+        totalLeagueArNeed + (counts.allRounders >= reqs.targetAllRounders ? 12 : 4)
+    ) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: ['Preserving all-rounders for league balance'],
+        urgencyScore: 0
+      };
+    }
+    if (
+      player.role === 'Fast Bowler' &&
+      counts.purePaceBowlers >= reqs.minPaceBowlers &&
+      counts.specialistBowlers >= reqs.minSpecialistBowlers &&
+      (totalLeaguePaceNeed > 0 || totalLeagueBowlerNeed > 0) &&
+      remainingPace <=
+        totalLeaguePaceNeed + (counts.purePaceBowlers >= reqs.targetPaceBowlers ? 10 : 4)
+    ) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: ['Preserving pace bowlers for league balance'],
+        urgencyScore: 0
+      };
+    }
+    if (
+      player.role === 'Spin Bowler' &&
+      counts.pureSpinBowlers >= reqs.minSpinBowlers &&
+      counts.specialistBowlers >= reqs.minSpecialistBowlers &&
+      (totalLeagueSpinNeed > 0 || totalLeagueBowlerNeed > 0) &&
+      remainingSpin <=
+        totalLeagueSpinNeed + (counts.pureSpinBowlers >= reqs.targetSpinBowlers ? 8 : 3)
+    ) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: ['Preserving spin bowlers for league balance'],
+        urgencyScore: 0
+      };
+    }
+  }
+
+  // Enforce role ceilings during auction so teams preserve proper mix of batters, all-rounders, and bowlers
+  if (!isUrgentFillEndgame || totalMandatoryGaps > 0) {
+    if (player.role === 'Batter' && counts.batters >= reqs.maxPreferredBatters) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: ['Specialist batting quota filled'],
+        urgencyScore: 0
+      };
+    }
+    if (
+      (player.role === 'Batting All-rounder' || player.role === 'Bowling All-rounder') &&
+      counts.allRounders >= reqs.maxPreferredAllRounders
+    ) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: ['All-rounder quota filled'],
+        urgencyScore: 0
+      };
+    }
+    if (
+      player.role === 'Fast Bowler' &&
+      counts.purePaceBowlers >= reqs.maxPreferredPaceBowlers &&
+      counts.specialistBowlers >= reqs.minSpecialistBowlers
+    ) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: ['Pace bowling quota filled'],
+        urgencyScore: 0
+      };
+    }
+    if (
+      player.role === 'Spin Bowler' &&
+      counts.pureSpinBowlers >= reqs.maxPreferredSpinBowlers &&
+      counts.specialistBowlers >= reqs.minSpecialistBowlers
+    ) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: ['Spin bowling quota filled'],
+        urgencyScore: 0
+      };
+    }
+    if (
+      (player.role === 'Fast Bowler' || player.role === 'Spin Bowler') &&
+      counts.specialistBowlers >= reqs.maxPreferredSpecialistBowlers
+    ) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: ['Specialist bowling quota filled'],
+        urgencyScore: 0
+      };
+    }
+  }
 
   if (player.role === 'Wicketkeeper Batter') {
-    if (analysis.wicketkeepers === 0) {
-      multiplier += 0.24;
+    if (counts.wicketkeepers === 0) {
+      multiplier += 0.3;
       urgencyScore += 3;
       fitReasons.push('Needs primary wicketkeeper');
-    } else if (analysis.wicketkeepers < quotas.wicketkeepers) {
-      multiplier += 0.08;
-      urgencyScore += 1;
-    } else {
-      multiplier -= 0.35;
+    } else if (counts.wicketkeepers === 1) {
+      multiplier += 0.22;
+      urgencyScore += 2;
+      fitReasons.push('Building 3-wicketkeeper squad depth');
+    } else if (counts.wicketkeepers < reqs.minWicketkeepers) {
+      multiplier += 0.2;
+      urgencyScore += 2;
+      fitReasons.push('Completing 3-wicketkeeper requirement');
+    }
+    if (wkGap > 0 && remainingWKs <= totalLeagueWkNeed + 6) {
+      multiplier += 0.16;
+      urgencyScore += 2;
+    }
+  }
+
+  if (player.role === 'Batter') {
+    if (counts.batters < reqs.minBatters) {
+      multiplier += 0.2;
+      urgencyScore += counts.batters < 3 ? 2 : 1;
+      fitReasons.push('Strengthening specialist batting core');
+    } else if (counts.batters >= reqs.targetBatters + 1) {
+      multiplier -= 0.22;
     }
   }
 
@@ -611,30 +837,50 @@ export function computeFranchiseWillingness(
   }
 
   if (player.role === 'Fast Bowler') {
-    if (analysis.paceBowlers < 3) {
+    if (
+      counts.purePaceBowlers < reqs.minPaceBowlers ||
+      counts.specialistBowlers < reqs.minSpecialistBowlers
+    ) {
       multiplier += 0.18;
-      urgencyScore += 2;
-    } else if (analysis.paceBowlers >= quotas.paceBowlers) {
+      urgencyScore += counts.purePaceBowlers < 3 ? 2 : 1;
+      if (counts.purePaceBowlers < reqs.minPaceBowlers) {
+        fitReasons.push('Building pace bowling core');
+      }
+    } else if (counts.purePaceBowlers >= quotas.paceBowlers) {
       multiplier -= 0.25;
     }
   }
 
   if (player.role === 'Spin Bowler') {
-    if (analysis.spinBowlers < 2) {
-      multiplier += 0.16;
-      urgencyScore += 2;
-    } else if (analysis.spinBowlers >= quotas.spinBowlers) {
+    if (
+      counts.pureSpinBowlers < reqs.minSpinBowlers ||
+      counts.specialistBowlers < reqs.minSpecialistBowlers
+    ) {
+      multiplier += 0.18;
+      urgencyScore += counts.pureSpinBowlers < 2 ? 2 : 1;
+      if (counts.pureSpinBowlers < reqs.minSpinBowlers) {
+        fitReasons.push('Addressing spin bowling depth');
+      }
+    } else if (counts.pureSpinBowlers >= quotas.spinBowlers) {
       multiplier -= 0.28;
     }
   }
 
   if (player.role === 'Batting All-rounder' || player.role === 'Bowling All-rounder') {
-    if (analysis.allRounders < quotas.allRounders) {
-      multiplier += 0.12 * strategy.allRounderPriority;
-      urgencyScore += 1;
-      fitReasons.push('Values multi-role balance');
+    if (counts.allRounders < reqs.minAllRounders) {
+      multiplier += 0.18 * strategy.allRounderPriority;
+      urgencyScore += counts.allRounders < 3 ? 2 : 1;
+      fitReasons.push('Building multi-role all-rounder balance');
+      if (
+        (player.role === 'Batting All-rounder' && counts.battingAllRounders === 0) ||
+        (player.role === 'Bowling All-rounder' && counts.bowlingAllRounders < 2)
+      ) {
+        multiplier += 0.08;
+      }
+    } else if (counts.allRounders < reqs.targetAllRounders) {
+      multiplier += 0.08 * strategy.allRounderPriority;
     } else {
-      multiplier -= 0.18;
+      multiplier -= 0.2;
     }
   }
 
@@ -779,14 +1025,31 @@ export function computeFranchiseWillingness(
   const unit = deterministicUnitNoise(seed, `${franchise.code}:${player.id}`);
   const variance = 0.91 + unit * 0.18;
 
+  const roleTightAgainstLeagueNeed =
+    (player.role === 'Batter' && batGap > 0 && remainingBatters <= totalLeagueBatNeed + 8) ||
+    ((player.role === 'Batting All-rounder' || player.role === 'Bowling All-rounder') &&
+      arGap > 0 &&
+      remainingARs <= totalLeagueArNeed + 8) ||
+    (player.role === 'Fast Bowler' &&
+      (paceGap > 0 || flexBowlerGap > 0) &&
+      (remainingPace <= totalLeaguePaceNeed + 8 || remainingBowlers <= totalLeagueBowlerNeed + 8)) ||
+    (player.role === 'Spin Bowler' &&
+      (spinGap > 0 || flexBowlerGap > 0) &&
+      (remainingSpin <= totalLeagueSpinNeed + 6 || remainingBowlers <= totalLeagueBowlerNeed + 8));
+
   // Determine whether this franchise genuinely *really* needs this player right now
   const reallyNeedsPlayer =
     urgencyScore >= 4 ||
     (urgencyScore >= 3 && multiplier >= 1.28) ||
     (urgencyScore >= 2 && remainingSameRole <= 6) ||
-    (analysis.wicketkeepers === 0 &&
+    (wkGap > 0 &&
       player.role === 'Wicketkeeper Batter' &&
-      (slotsLeftToMin <= 8 || remainingSameRole <= 5)) ||
+      (counts.wicketkeepers === 0 ||
+        remainingWKs <= totalLeagueWkNeed + 8 ||
+        slotsLeftToMin <= 12 ||
+        remainingSameRole <= 6)) ||
+    roleTightAgainstLeagueNeed ||
+    (fillsMandatoryGap && (slotsLeftToMin <= totalMandatoryGaps + 5 || remainingSameRole <= 6)) ||
     slotsLeftToMin >= remainingPoolPlayers.length - 5;
 
   let rawWillingness =
@@ -811,7 +1074,14 @@ export function computeFranchiseWillingness(
   // Set 5 and all later sets normally clear around base price, stretching up to ₹5.0–5.5 Cr only when a team really needs that player
   if (isSet5OrLater) {
     const emergencyRoleHole =
-      (player.role === 'Wicketkeeper Batter' && analysis.wicketkeepers === 0) ||
+      (player.role === 'Wicketkeeper Batter' &&
+        wkGap > 0 &&
+        (counts.wicketkeepers === 0 ||
+          remainingWKs <= totalLeagueWkNeed + 8 ||
+          slotsLeftToMin <= 14)) ||
+      roleTightAgainstLeagueNeed ||
+      (fillsMandatoryGap &&
+        (slotsLeftToMin <= totalMandatoryGaps + 5 || remainingSameRole <= 6)) ||
       slotsLeftToMin >= remainingPoolPlayers.length - 5 ||
       (urgencyScore >= 2 &&
         multiplier >= 1.15 &&
@@ -823,7 +1093,17 @@ export function computeFranchiseWillingness(
         240 + urgencyScore * 85,
         player.eligibility.basePriceLakhs + 150
       );
-      const stretchTarget = Math.min(stretchCap, baseStretch) * variance;
+      let stretchTarget = Math.min(stretchCap, baseStretch) * variance;
+      if (
+        slotsLeftToMin > 3 &&
+        avgPursePerMinSlot < 250 &&
+        !(player.role === 'Wicketkeeper Batter' && remainingWKs <= totalLeagueWkNeed + 2)
+      ) {
+        stretchTarget = Math.min(
+          stretchTarget,
+          Math.max(player.eligibility.basePriceLakhs + 30, avgPursePerMinSlot * 1.8)
+        );
+      }
       rawWillingness = Math.max(rawWillingness, stretchTarget);
     } else {
       // Keep non-urgent Set 5+ valuations anchored around base price

@@ -4,8 +4,11 @@ import type { ControlSettings, SeasonSnapshot } from '../../shared/types.ts';
 import { getDefaultControlSettings } from '../../engine/rules.ts';
 import { soundFX } from '../soundEffects.ts';
 
+import type { CatalogSummary } from '../api.ts';
+
 interface SettingsViewProps {
   season: SeasonSnapshot | null;
+  catalogSummary?: CatalogSummary | null;
   onUpdateControlSettings: (settings: ControlSettings) => Promise<void>;
   onOpenPlayerPool: () => void;
   onOpenVenues: () => void;
@@ -26,6 +29,7 @@ function loadLocalControlSettings(): ControlSettings {
 
 export function SettingsView({
   season,
+  catalogSummary,
   onUpdateControlSettings,
   onOpenPlayerPool,
   onOpenVenues,
@@ -230,7 +234,9 @@ export function SettingsView({
           <div className="rounded-xl border border-white/[0.08] bg-[#0B111E] p-6 space-y-3">
             <h2 className="font-display text-2xl font-bold text-white">League Reference Tools</h2>
             <p className="text-xs text-slate-400">
-              Inspect the 519-player Mega Auction registry, 10 IPL stadium pitch profiles, or run 10-AI auction tests.
+              {catalogSummary
+                ? `Inspect the ${catalogSummary.totalPlayers}-player Mega Auction registry across ${catalogSummary.totalSets} sets, 10 IPL stadium pitch profiles, or run 10-AI auction tests.`
+                : 'Inspect the Mega Auction player registry, 10 IPL stadium pitch profiles, or run 10-AI auction tests.'}
             </p>
 
             <div className="space-y-2.5 pt-2">
@@ -241,7 +247,9 @@ export function SettingsView({
               >
                 <span className="inline-flex items-center gap-2">
                   <Database className="h-4 w-4 text-amber-400" />
-                  Player Pool & Career Registry (519 Players)
+                  {catalogSummary
+                    ? `Player Pool & Career Registry (${catalogSummary.totalPlayers} Players)`
+                    : 'Player Pool & Career Registry'}
                 </span>
                 <span className="text-amber-400">Open</span>
               </button>

@@ -21,9 +21,14 @@ import {
   computeExtendedCountdownSeconds,
   formatLakhs,
   getCountdownSecondsForSpeed,
+  getDefaultAuctionConfig,
   getNextBidAmountLakhs
 } from './rules.ts';
-import { analyzeSquad } from './squadOptimizer.ts';
+import {
+  analyzeSquad,
+  getSquadCompositionRequirements,
+  getSquadRoleCounts
+} from './squadOptimizer.ts';
 import {
   computeFairMarketValueLakhs,
   computePlayerSalaryCapLakhs,
@@ -142,14 +147,69 @@ function buildQueueForPreset(
     ).length;
     const needBudget = Math.max(0, minDomesticBudgetNeeded - currentDomesticBudget);
 
-    const remainingDomesticBudget = all.filter(
-      (p) => !selectedSet.has(p.id) && !p.isOverseas && p.eligibility.basePriceLakhs <= 30
-    );
+    const buckets: Record<number, AuctionPlayer[]> = { 0: [], 1: [], 2: [], 3: [], 4: [] };
+    const roleBucketIdx = (role: AuctionPlayer['role']): number => {
+      switch (role) {
+        case 'Wicketkeeper Batter':
+          return 0;
+        case 'Batter':
+          return 1;
+        case 'Fast Bowler':
+          return 2;
+        case 'Spin Bowler':
+          return 3;
+        default:
+          return 4;
+      }
+    };
+    for (const p of all) {
+      if (!selectedSet.has(p.id) && !p.isOverseas && p.eligibility.basePriceLakhs <= 30) {
+        buckets[roleBucketIdx(p.role)].push(p);
+      }
+    }
+    const remainingDomesticBudget: AuctionPlayer[] = [];
+    const cursors = [0, 0, 0, 0, 0];
+    while (remainingDomesticBudget.length < needBudget) {
+      let pushed = false;
+      for (let b = 0; b < 5; b++) {
+        if (cursors[b] < buckets[b].length && remainingDomesticBudget.length < needBudget) {
+          remainingDomesticBudget.push(buckets[b][cursors[b]++]);
+          pushed = true;
+        }
+      }
+      if (!pushed) break;
+    }
     const result = [...base];
 
-    for (const p of remainingDomesticBudget.slice(0, needBudget)) {
+    for (const p of remainingDomesticBudget) {
       result.push(p);
       selectedSet.add(p.id);
+    }
+
+    // Ensure every preset (COMPACT, STARTERS) carries sufficient role supply for all 10 franchises
+    const roleFloors: Array<{ role: AuctionPlayer['role']; minCount: number }> = [
+      { role: 'Wicketkeeper Batter', minCount: 52 },
+      { role: 'Batter', minCount: 76 },
+      { role: 'Batting All-rounder', minCount: 36 },
+      { role: 'Bowling All-rounder', minCount: 44 },
+      { role: 'Fast Bowler', minCount: 68 },
+      { role: 'Spin Bowler', minCount: 38 }
+    ];
+    for (const floor of roleFloors) {
+      let currentCount = result.filter((p) => p.role === floor.role).length;
+      if (currentCount >= floor.minCount) continue;
+      const extras = all
+        .filter((p) => !selectedSet.has(p.id) && p.role === floor.role)
+        .sort((a, b) => {
+          if (a.isOverseas !== b.isOverseas) return a.isOverseas ? 1 : -1;
+          return a.eligibility.basePriceLakhs - b.eligibility.basePriceLakhs;
+        });
+      for (const p of extras) {
+        if (currentCount >= floor.minCount) break;
+        result.push(p);
+        selectedSet.add(p.id);
+        currentCount++;
+      }
     }
 
     if (result.length < minNeededTotal) {
@@ -190,6 +250,21 @@ function buildQueueForPreset(
   }
 
   return queue;
+}
+
+export function getCatalogPresetCounts(minSquadSize = 24): {
+  FULL: number;
+  STARTERS: number;
+  COMPACT: number;
+} {
+  const baseConfig = getDefaultAuctionConfig('MEGA_AUCTION', 'CSK');
+  baseConfig.minSquadSize = minSquadSize;
+  const playerMap = buildAuctionPlayerMap(baseConfig);
+  return {
+    FULL: buildQueueForPreset(playerMap, { ...baseConfig, poolPreset: 'FULL' }, 1).length,
+    STARTERS: buildQueueForPreset(playerMap, { ...baseConfig, poolPreset: 'STARTERS' }, 1).length,
+    COMPACT: buildQueueForPreset(playerMap, { ...baseConfig, poolPreset: 'COMPACT' }, 1).length
+  };
 }
 
 interface OrderedSetSegment {
@@ -440,7 +515,9 @@ function refreshDynamicModesAndEvaluations(
         state.hasActiveBid,
         state.highestBidder,
         state.seed,
-        state.lotNumber
+        state.lotNumber,
+        state.countdownSeconds,
+        state.maxCountdownSeconds
       );
       state.aiEvaluationsForLot[f.code] = {
         action: ev.action,
@@ -1035,7 +1112,9 @@ export function tickAuctionState(state: AuctionState): AuctionState {
       state.hasActiveBid,
       state.highestBidder,
       state.seed,
-      state.lotNumber
+      state.lotNumber,
+      state.countdownSeconds,
+      state.maxCountdownSeconds
     )
   );
 
@@ -1187,59 +1266,243 @@ export function accelerateAuctionWithAI(
     }
   }
 
-  // Ensure unsold players can be reconsidered in a quick fill pass if any team is still below minSquadSize
-  const teamsBelowMin = Object.values(state.franchises).some(
-    (f) => f.squad.length < state.config.minSquadSize && f.purseRemainingLakhs >= 30
-  );
+  // Ensure unsold players fill missing 3-WK, role-balance, and minSquadSize shortfalls
+  const hasAnyTeamShortfall = Object.values(state.franchises).some((f) => {
+    const reqs = getSquadCompositionRequirements(f.code, state.config);
+    const counts = getSquadRoleCounts(f.squad);
+    return (
+      (f.squad.length < state.config.minSquadSize ||
+        counts.wicketkeepers < reqs.minWicketkeepers ||
+        counts.batters < reqs.minBatters ||
+        counts.allRounders < reqs.minAllRounders ||
+        counts.purePaceBowlers < reqs.minPaceBowlers ||
+        counts.pureSpinBowlers < reqs.minSpinBowlers ||
+        counts.specialistBowlers < reqs.minSpecialistBowlers) &&
+      f.squad.length < state.config.maxSquadSize &&
+      f.purseRemainingLakhs >= 30
+    );
+  });
 
-  if (teamsBelowMin && state.unsoldPlayerIds.length > 0) {
+  if (hasAnyTeamShortfall && state.unsoldPlayerIds.length > 0) {
     const playerMap = buildAuctionPlayerMap(state.config);
-    const unsoldPool = [...state.unsoldPlayerIds];
-    state.unsoldPlayerIds = [];
-    for (const pid of unsoldPool) {
+    const remainingUnsold = [...state.unsoldPlayerIds];
+
+    const assignUnsoldPlayer = (winner: FranchiseState, p: AuctionPlayer, price: number): void => {
+      winner.purseRemainingLakhs -= price;
+      winner.squad.push({
+        playerId: p.id,
+        name: p.name,
+        nationality: p.nationality,
+        isOverseas: p.isOverseas,
+        role: p.role,
+        tacticalTags: p.tacticalTags,
+        cappedStatus: p.eligibility.cappedStatus,
+        dataOrigin: p.dataOrigin,
+        basePriceLakhs: p.eligibility.basePriceLakhs,
+        purchasePriceLakhs: price,
+        fairMarketValueLakhs: p.fairMarketValueLakhs,
+        acquiredAtLot: ++state.lotNumber,
+        auctionSet: p.eligibility.auctionSet
+      });
+      winner.analysis = analyzeSquad(winner.squad, winner.code, state.config);
+      state.soldPlayers.push({
+        player: p,
+        franchiseCode: winner.code,
+        priceLakhs: price,
+        lotNumber: state.lotNumber
+      });
+    };
+
+    const scoreCandidateNeed = (f: FranchiseState, p: AuctionPlayer): number => {
+      const reqs = getSquadCompositionRequirements(f.code, state.config);
+      const counts = getSquadRoleCounts(f.squad);
+      const wkGap = Math.max(0, reqs.minWicketkeepers - counts.wicketkeepers);
+      const batGap = Math.max(0, reqs.minBatters - counts.batters);
+      const arGap = Math.max(0, reqs.minAllRounders - counts.allRounders);
+      const paceGap = Math.max(0, reqs.minPaceBowlers - counts.purePaceBowlers);
+      const spinGap = Math.max(0, reqs.minSpinBowlers - counts.pureSpinBowlers);
+      const flexBowlerGap = Math.max(
+        0,
+        reqs.minSpecialistBowlers - counts.specialistBowlers - paceGap - spinGap
+      );
+      const bowlerGap = paceGap + spinGap + flexBowlerGap;
+      const totalGaps = wkGap + batGap + arGap + bowlerGap;
+      const slotsToMin = Math.max(0, state.config.minSquadSize - f.squad.length);
+
+      let fillsGap = false;
+      let gapScore = 0;
+      if (p.role === 'Wicketkeeper Batter') {
+        if (wkGap > 0) {
+          fillsGap = true;
+          gapScore = 100 + wkGap * 20;
+        } else {
+          return -1000;
+        }
+      } else if (p.role === 'Batter') {
+        if (batGap > 0) {
+          fillsGap = true;
+          gapScore = 44 + batGap * 10;
+        }
+      } else if (p.role === 'Batting All-rounder' || p.role === 'Bowling All-rounder') {
+        if (arGap > 0) {
+          fillsGap = true;
+          gapScore = 42 + arGap * 8;
+        }
+      } else if (p.role === 'Fast Bowler') {
+        if (paceGap > 0 || flexBowlerGap > 0) {
+          fillsGap = true;
+          gapScore = 46 + (paceGap + flexBowlerGap) * 8;
+        }
+      } else if (p.role === 'Spin Bowler') {
+        if (spinGap > 0 || flexBowlerGap > 0) {
+          fillsGap = true;
+          gapScore = 48 + (spinGap + flexBowlerGap) * 8;
+        }
+      }
+
+      if (!fillsGap && (slotsToMin > 0 ? slotsToMin - 1 < totalGaps : totalGaps > 0)) {
+        return -500;
+      }
+      if (!fillsGap && f.squad.length >= state.config.minSquadSize) {
+        return -500;
+      }
+      return gapScore + slotsToMin * 6;
+    };
+
+    const nextRemaining: string[] = [];
+    // Sort unsold pool so Wicketkeepers, Batters, Spinners, and lower-cost players get matched smoothly before generic fill
+    const roleSortRank = (role: AuctionPlayer['role']): number => {
+      switch (role) {
+        case 'Wicketkeeper Batter':
+          return 0;
+        case 'Batter':
+          return 1;
+        case 'Spin Bowler':
+          return 2;
+        case 'Fast Bowler':
+          return 3;
+        default:
+          return 4;
+      }
+    };
+    const sortedUnsold = [...remainingUnsold].sort((idA, idB) => {
+      const a = playerMap.get(idA);
+      const b = playerMap.get(idB);
+      if (!a || !b) return 0;
+      const rDiff = roleSortRank(a.role) - roleSortRank(b.role);
+      if (rDiff !== 0) return rDiff;
+      if (a.isOverseas !== b.isOverseas) return a.isOverseas ? 1 : -1;
+      return a.eligibility.basePriceLakhs - b.eligibility.basePriceLakhs;
+    });
+
+    for (const pid of sortedUnsold) {
       const p = playerMap.get(pid);
       if (!p) continue;
-      // Pick neediest eligible team that can afford base price
       const eligibleTeams = Object.values(state.franchises)
         .filter((f) => {
-          const check = canFranchiseBid(f, p.eligibility.basePriceLakhs, p, state.config, null);
+          const price = p.eligibility.basePriceLakhs;
+          const check = canFranchiseBid(f, price, p, state.config, null);
           const withinMarqueeCap =
             p.eligibility.auctionSet !== 'Marquee Set 1' ||
-            p.eligibility.basePriceLakhs <= getFranchiseMarqueeRemainingCapLakhs(f);
+            price <= getFranchiseMarqueeRemainingCapLakhs(f);
+          if (!check.allowed || !withinMarqueeCap) return false;
+          const needScore = scoreCandidateNeed(f, p);
+          return needScore > 0;
+        })
+        .sort(
+          (a, b) =>
+            scoreCandidateNeed(b, p) - scoreCandidateNeed(a, p) ||
+            a.squad.length - b.squad.length ||
+            b.purseRemainingLakhs - a.purseRemainingLakhs
+        );
+
+      if (eligibleTeams.length > 0) {
+        assignUnsoldPlayer(eligibleTeams[0], p, p.eligibility.basePriceLakhs);
+      } else {
+        nextRemaining.push(pid);
+      }
+    }
+
+    // Second fallback pass only if any team is STILL strictly below minSquadSize (non-WKs first, preferring teams below role ceilings)
+    const fallbackOrdered = [...nextRemaining].sort((idA, idB) => {
+      const a = playerMap.get(idA);
+      const b = playerMap.get(idB);
+      if (!a || !b) return 0;
+      const wkA = a.role === 'Wicketkeeper Batter' ? 1 : 0;
+      const wkB = b.role === 'Wicketkeeper Batter' ? 1 : 0;
+      if (wkA !== wkB) return wkA - wkB;
+      return a.eligibility.basePriceLakhs - b.eligibility.basePriceLakhs;
+    });
+    const isWithinPreferredCeiling = (f: FranchiseState, p: AuctionPlayer): boolean => {
+      const reqs = getSquadCompositionRequirements(f.code, state.config);
+      const counts = getSquadRoleCounts(f.squad);
+      if (p.role === 'Batter') return counts.batters < reqs.maxPreferredBatters;
+      if (p.role === 'Batting All-rounder' || p.role === 'Bowling All-rounder') {
+        return counts.allRounders < reqs.maxPreferredAllRounders;
+      }
+      if (p.role === 'Fast Bowler') {
+        return (
+          counts.purePaceBowlers < reqs.maxPreferredPaceBowlers &&
+          counts.specialistBowlers < reqs.maxPreferredSpecialistBowlers
+        );
+      }
+      if (p.role === 'Spin Bowler') {
+        return (
+          counts.pureSpinBowlers < reqs.maxPreferredSpinBowlers &&
+          counts.specialistBowlers < reqs.maxPreferredSpecialistBowlers
+        );
+      }
+      return counts.wicketkeepers < reqs.maxPreferredWicketkeepers;
+    };
+
+    const stillRemaining: string[] = [];
+    for (const pid of fallbackOrdered) {
+      const p = playerMap.get(pid);
+      if (!p) continue;
+      const baseEligible = Object.values(state.franchises).filter((f) => {
+        const price = p.eligibility.basePriceLakhs;
+        const check = canFranchiseBid(f, price, p, state.config, null);
+        const withinMarqueeCap =
+          p.eligibility.auctionSet !== 'Marquee Set 1' ||
+          price <= getFranchiseMarqueeRemainingCapLakhs(f);
+        return check.allowed && withinMarqueeCap && f.squad.length < state.config.minSquadSize;
+      });
+      const ceilingPreferred = baseEligible.filter((f) => isWithinPreferredCeiling(f, p));
+      const pool = ceilingPreferred.length > 0 ? ceilingPreferred : baseEligible;
+      pool.sort((a, b) => a.squad.length - b.squad.length || b.purseRemainingLakhs - a.purseRemainingLakhs);
+
+      if (pool.length > 0) {
+        assignUnsoldPlayer(pool[0], p, p.eligibility.basePriceLakhs);
+      } else {
+        stillRemaining.push(pid);
+      }
+    }
+
+    // Ultimate last-resort pass only if a team is still below minSquadSize and only WKs remain
+    const finalRemaining: string[] = [];
+    for (const pid of stillRemaining) {
+      const p = playerMap.get(pid);
+      if (!p) continue;
+      const eligible = Object.values(state.franchises)
+        .filter((f) => {
+          const price = p.eligibility.basePriceLakhs;
+          const check = canFranchiseBid(f, price, p, state.config, null, {
+            allowEmergencyOverflowWK: true
+          });
+          const withinMarqueeCap =
+            p.eligibility.auctionSet !== 'Marquee Set 1' ||
+            price <= getFranchiseMarqueeRemainingCapLakhs(f);
           return check.allowed && withinMarqueeCap && f.squad.length < state.config.minSquadSize;
         })
         .sort((a, b) => a.squad.length - b.squad.length || b.purseRemainingLakhs - a.purseRemainingLakhs);
-
-      if (eligibleTeams.length > 0) {
-        const winner = eligibleTeams[0];
-        const price = p.eligibility.basePriceLakhs;
-        winner.purseRemainingLakhs -= price;
-        winner.squad.push({
-          playerId: p.id,
-          name: p.name,
-          nationality: p.nationality,
-          isOverseas: p.isOverseas,
-          role: p.role,
-          tacticalTags: p.tacticalTags,
-          cappedStatus: p.eligibility.cappedStatus,
-          dataOrigin: p.dataOrigin,
-          basePriceLakhs: price,
-          purchasePriceLakhs: price,
-          fairMarketValueLakhs: p.fairMarketValueLakhs,
-          acquiredAtLot: ++state.lotNumber,
-          auctionSet: p.eligibility.auctionSet
-        });
-        winner.analysis = analyzeSquad(winner.squad, winner.code, state.config);
-        state.soldPlayers.push({
-          player: p,
-          franchiseCode: winner.code,
-          priceLakhs: price,
-          lotNumber: state.lotNumber
-        });
+      if (eligible.length > 0) {
+        assignUnsoldPlayer(eligible[0], p, p.eligibility.basePriceLakhs);
       } else {
-        state.unsoldPlayerIds.push(pid);
+        finalRemaining.push(pid);
       }
     }
+
+    state.unsoldPlayerIds = finalRemaining;
   }
 
   state.franchises[userCode].isHuman = originalIsHuman;

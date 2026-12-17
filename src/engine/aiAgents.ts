@@ -44,7 +44,9 @@ export function evaluateFranchiseForLot(
   hasActiveBid: boolean,
   highestBidder: FranchiseCode | null,
   seed: number,
-  lotNumber: number
+  lotNumber: number,
+  countdownSeconds?: number,
+  maxCountdownSeconds?: number
 ): AIAgentEvaluation {
   if (franchise.withdrawnCurrentLot) {
     return {
@@ -76,7 +78,7 @@ export function evaluateFranchiseForLot(
     };
   }
 
-  const { willingnessLakhs, fitReasons } = computeFranchiseWillingness(
+  const { willingnessLakhs, fitReasons, urgencyScore } = computeFranchiseWillingness(
     franchise,
     player,
     allFranchises,
@@ -98,9 +100,16 @@ export function evaluateFranchiseForLot(
     };
   }
 
-  // Strategic hesitation ("WAIT" vs "BID") so AI teams don't all jump on tick 1 simultaneously
-  // If no bid is placed yet, wait briefly only if valuation is close to base price; high-urgency targets open immediately.
-  if (!hasActiveBid && willingnessLakhs < player.eligibility.basePriceLakhs * 1.15) {
+  // Strategic hesitation ("WAIT" vs "BID") only on early opening ticks for low-urgency bids so wanted lots don't go unsold
+  const highTimerWindow =
+    countdownSeconds === undefined ||
+    countdownSeconds > Math.max(2, Math.floor((maxCountdownSeconds ?? 8) * 0.6));
+  if (
+    !hasActiveBid &&
+    highTimerWindow &&
+    urgencyScore < 2 &&
+    willingnessLakhs < player.eligibility.basePriceLakhs * 1.15
+  ) {
     const waitRoll = deterministicUnitNoise(seed + lotNumber, `open:${franchise.code}:${player.id}`);
     if (waitRoll < 0.35) {
       return {

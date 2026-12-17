@@ -16,7 +16,7 @@ import {
   tickAuctionState,
   togglePauseAuction
 } from '../src/engine/auctionEngine.ts';
-import { SET_ORDER } from '../src/data/players.ts';
+import { getCatalogPlayersForMode, PLAYER_PROFILES, SET_ORDER } from '../src/data/players.ts';
 import { getDefaultAuctionConfig } from '../src/engine/rules.ts';
 import { loadAuctionFromDisk } from '../src/server/persistence.ts';
 
@@ -39,7 +39,7 @@ async function reqJson<T>(
 function makeFullAuctionConfig(): AuctionConfig {
   return {
     ...getDefaultAuctionConfig('MEGA_AUCTION', 'CSK'),
-    auctionName: 'Isolated 48-Set Transition Test',
+    auctionName: `Isolated ${SET_ORDER.length}-Set Transition Test`,
     speed: 'FAST',
     poolPreset: 'FULL'
   };
@@ -56,13 +56,25 @@ async function resolveCurrentLotQuick(state: AuctionState): Promise<void> {
   );
 }
 
-async function testAll48SetTransitionsEngineAndPartialSets(tempDir: string): Promise<void> {
-  console.log('1) Verifying all 48 set transitions end-to-end (Engine + Persistence)...');
-  // Test a FULL 519-player auction where we resolve lots through all 48 sets.
-  // To guarantee we traverse all 48 sets even if teams might fill 25 slots early,
+async function testAll46SetTransitionsEngineAndPartialSets(tempDir: string): Promise<void> {
+  const totalPlayers = PLAYER_PROFILES.length;
+  const totalSets = SET_ORDER.length;
+  assert.strictEqual(totalPlayers, 516, 'Authoritative catalog must have 516 players');
+  assert.strictEqual(totalSets, 46, 'Authoritative catalog must have 46 sets');
+  assert.ok(
+    !PLAYER_PROFILES.some((p) => p.name.toLowerCase().includes('mitchell marsh')),
+    'Mitchell Marsh must be excluded from auction player pool'
+  );
+  assert.ok(
+    !PLAYER_PROFILES.some((p) => p.name.toLowerCase().includes('liam livingstone')),
+    'Liam Livingstone must be excluded from auction player pool'
+  );
+  console.log(`1) Verifying all ${totalSets} set transitions end-to-end (Engine + Persistence)...`);
+  // Test a FULL auction where we resolve lots through all sets.
+  // To guarantee we traverse all sets even if teams might fill 25 slots early,
   // we test both:
   // (a) Standard FULL auction verifying Set 1..N through ALL_SQUADS_FULL edge case
-  // (b) FULL 519-player auction with normal unsold + sold mix reaching Set 48 directly!
+  // (b) FULL auction with normal unsold + sold mix reaching the final set directly!
 
   // Part (a): Natural AI + human-pass FULL auction (reaches ALL_SQUADS_FULL)
   {
@@ -85,8 +97,8 @@ async function testAll48SetTransitionsEngineAndPartialSets(tempDir: string): Pro
     console.log(`   [OK] Natural FULL auction paused cleanly at ${pausesSeen} set boundaries + final completion`);
   }
 
-  // Part (b): Traverse ALL 48 sets from Set 01 (Marquee Set 1) through Set 48 (UAL10)
-  // including sold lots, unsold lots, AI bids on final player of a set, and Set 48 final completion!
+  // Part (b): Traverse ALL sets from Set 01 (Marquee Set 1) through final set (UAL10)
+  // including sold lots, unsold lots, AI bids on final player of a set, and final set completion!
   {
     const cfg: AuctionConfig = {
       ...makeFullAuctionConfig(),
@@ -94,8 +106,8 @@ async function testAll48SetTransitionsEngineAndPartialSets(tempDir: string): Pro
       maxSquadSize: 25
     };
     const state = createInitialAuctionState(cfg, { seed: 202604 });
-    assert.strictEqual(state.queuePlayerIds.length, 519, 'Full pool must contain 519 players');
-    assert.strictEqual(SET_ORDER.length, 48, 'Must preserve exact 48-set ordering');
+    assert.strictEqual(state.queuePlayerIds.length, totalPlayers, `Full pool must contain ${totalPlayers} players`);
+    assert.strictEqual(SET_ORDER.length, totalSets, `Must preserve exact ${totalSets}-set ordering`);
 
     const observedCompletedSets: Array<{
       num: number;
@@ -107,11 +119,11 @@ async function testAll48SetTransitionsEngineAndPartialSets(tempDir: string): Pro
 
     // Let Set 1 run real AI bidding (with anti-sniping extension on final lot),
     // and alternate realistic AI bidding + unsold lots across sets so squads stay below 25/team
-    // and we verify EVERY ONE of all 48 sets from Set 1 to Set 48!
+    // and we verify EVERY ONE of all sets from Set 1 to the final set!
     while (state.phase !== 'COMPLETED') {
       if (state.phase === 'SET_TRANSITION') {
         const tr = state.setTransition!;
-        assert.strictEqual(tr.totalSets, 48, 'FULL auction must report 48 total sets');
+        assert.strictEqual(tr.totalSets, totalSets, `FULL auction must report ${totalSets} total sets`);
         assert.strictEqual(tr.completedSetNumber, observedCompletedSets.length + 1);
         assert.strictEqual(
           tr.completedSetName,
@@ -150,17 +162,17 @@ async function testAll48SetTransitionsEngineAndPartialSets(tempDir: string): Pro
           unsold: tr.playersUnsoldCount
         });
 
-        if (tr.completedSetNumber < 48) {
+        if (tr.completedSetNumber < totalSets) {
           assert.strictEqual(tr.isFinalSet, false, `Set ${tr.completedSetNumber} must not be final`);
           assert.strictEqual(tr.nextSetNumber, tr.completedSetNumber + 1);
           assert.strictEqual(tr.nextSetName, SET_ORDER[tr.completedSetNumber]);
           assert.ok(tr.nextSetPlayerCount > 0, 'Next set must have >0 players');
           assert.ok(tr.nextSetPreviewPlayers.length > 0, 'Next set preview must populate');
         } else {
-          assert.strictEqual(tr.completedSetNumber, 48);
-          assert.strictEqual(tr.isFinalSet, true, 'Set 48 must be marked final');
-          assert.strictEqual(tr.nextSetNumber, null, 'Set 48 must NOT show Set 49');
-          assert.strictEqual(tr.nextSetName, null, 'Set 48 must have null nextSetName');
+          assert.strictEqual(tr.completedSetNumber, totalSets);
+          assert.strictEqual(tr.isFinalSet, true, `Final set (${totalSets}) must be marked final`);
+          assert.strictEqual(tr.nextSetNumber, null, `Final set must NOT show Set ${totalSets + 1}`);
+          assert.strictEqual(tr.nextSetName, null, 'Final set must have null nextSetName');
         }
 
         // Duplicate-click / idempotency check
@@ -168,7 +180,7 @@ async function testAll48SetTransitionsEngineAndPartialSets(tempDir: string): Pro
           expectedCompletedSetNumber: tr.completedSetNumber
         });
         assert.strictEqual(c1.transitioned, true);
-        const versionAfterC1 = state.stateVersion;
+        const versionAfterC1: number | undefined = state.stateVersion;
         const c2 = confirmSetTransition(state, {
           expectedCompletedSetNumber: tr.completedSetNumber
         });
@@ -179,7 +191,7 @@ async function testAll48SetTransitionsEngineAndPartialSets(tempDir: string): Pro
       }
 
       // Resolve current lot: in Set 1 or every 10th lot run full AI bidding (keeping squads well under 25),
-      // otherwise let timer run out cleanly to exercise UNSOLD progression through all 48 sets.
+      // otherwise let timer run out cleanly to exercise UNSOLD progression through all sets.
       const totalSoldSoFar = state.soldPlayers.length;
       if (totalSoldSoFar < 30 || state.lotNumber % 25 === 0) {
         await resolveCurrentLotQuick(state);
@@ -191,14 +203,14 @@ async function testAll48SetTransitionsEngineAndPartialSets(tempDir: string): Pro
       advanceToNextLot(state);
     }
 
-    assert.strictEqual(observedCompletedSets.length, 48, 'Must pause and complete after ALL 48 sets');
+    assert.strictEqual(observedCompletedSets.length, totalSets, `Must pause and complete after ALL ${totalSets} sets`);
     assert.strictEqual(observedCompletedSets[0].num, 1);
     assert.strictEqual(observedCompletedSets[0].name, 'Marquee Set 1');
-    assert.strictEqual(observedCompletedSets[47].num, 48);
-    assert.strictEqual(observedCompletedSets[47].name, 'UAL10');
+    assert.strictEqual(observedCompletedSets[totalSets - 1].num, totalSets);
+    assert.strictEqual(observedCompletedSets[totalSets - 1].name, 'UAL10');
     assert.strictEqual(state.phase, 'COMPLETED');
     console.log(
-      `   [OK] Verified all 48 set transitions sequentially (Set 01 "${observedCompletedSets[0].name}" -> Set 48 "${observedCompletedSets[47].name}" + final completion)`
+      `   [OK] Verified all ${totalSets} set transitions sequentially (Set 01 "${observedCompletedSets[0].name}" -> Set ${totalSets} "${observedCompletedSets[totalSets - 1].name}" + final completion)`
     );
   }
 
@@ -233,6 +245,7 @@ async function testLiveServerRefreshRestartAndEdgeCases(tempDir: string): Promis
   const baseUrl = `http://127.0.0.1:${addr.port}`;
 
   let auctionId = '';
+  let expectedSet2LotNumber = 0;
   try {
     const createRes = await reqJson<{ state: AuctionState }>(baseUrl, '/api/auctions', {
       method: 'POST',
@@ -242,9 +255,13 @@ async function testLiveServerRefreshRestartAndEdgeCases(tempDir: string): Promis
     let state = createRes.json.state;
     auctionId = state.id;
 
-    // Step through Set 1 (Marquee Set 1, 46 players) on live HTTP endpoints,
+    // Step through Set 1 (Marquee Set 1) on live HTTP endpoints,
     // verifying AI bidding on Set 1's final lot + anti-sniping timer extension before set completion!
-    const marqueeCount = 46;
+    const marqueeCount = getCatalogPlayersForMode('MEGA_AUCTION').filter(
+      (p) => p.eligibility.auctionSet === 'Marquee Set 1'
+    ).length;
+    assert.ok(marqueeCount > 0, 'Marquee Set 1 must contain players');
+    expectedSet2LotNumber = marqueeCount + 1;
     for (let i = 1; i <= marqueeCount; i++) {
       if (i === marqueeCount) {
         // Test AI bidding + human bid anti-sniping immediately before Set 1 completion
@@ -372,7 +389,7 @@ async function testLiveServerRefreshRestartAndEdgeCases(tempDir: string): Promis
     });
     assert.strictEqual(bad.status, 400);
 
-    // Requirement 7 & 8: Send concurrent duplicate Continue requests -> only 1 advances to Set 2 (lot 47)!
+    // Requirement 7 & 8: Send concurrent duplicate Continue requests -> only 1 advances to Set 2!
     const [r1, r2, r3] = await Promise.all([
       fetch(baseUrl + '/api/auctions/${auctionId}/continue-set', {
         method: 'POST',
@@ -393,7 +410,7 @@ async function testLiveServerRefreshRestartAndEdgeCases(tempDir: string): Promis
 
     for (const res of [r1, r2, r3]) {
       assert.strictEqual(res.state.phase, 'INTRO', 'Set 2 must start in INTRO phase');
-      assert.strictEqual(res.state.lotNumber, 47, 'Repeated continue must land strictly on Lot #47');
+      assert.strictEqual(res.state.lotNumber, ${expectedSet2LotNumber}, 'Repeated continue must land strictly on first Set 2 lot');
       assert.strictEqual(res.state.currentPlayer.eligibility.auctionSet, 'Set 1', 'Next set must be Set 1 (Set 02)');
       assert.strictEqual(res.state.setTransition, null, 'setTransition must clear after continuing');
     }
@@ -425,7 +442,7 @@ async function testLiveServerRefreshRestartAndEdgeCases(tempDir: string): Promis
   // Ensure ownership integrity & no missing players after restart + duplicate continue
   const afterRestart = await loadAuctionFromDisk(auctionId);
   assert.ok(afterRestart);
-  assert.strictEqual(afterRestart.lotNumber, 47);
+  assert.strictEqual(afterRestart.lotNumber, expectedSet2LotNumber);
   assert.strictEqual(afterRestart.phase, 'INTRO');
   assert.strictEqual(afterRestart.currentPlayer?.eligibility.auctionSet, 'Set 1');
   console.log('   [OK] Subprocess restart recovery, concurrent Continue idempotency, and Set 2 start verified');
@@ -437,7 +454,7 @@ async function main() {
   process.env.IPL_DISABLE_AUTO_LISTEN = '1';
 
   try {
-    await testAll48SetTransitionsEngineAndPartialSets(tempDir);
+    await testAll46SetTransitionsEngineAndPartialSets(tempDir);
     await testLiveServerRefreshRestartAndEdgeCases(tempDir);
     console.log('PASS: All Auction Set Completion & Pause Transition tests passed!');
   } finally {

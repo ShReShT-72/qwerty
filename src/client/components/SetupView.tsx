@@ -10,12 +10,15 @@ import { FRANCHISES } from '../../data/franchises.ts';
 import { IPL_VENUES } from '../../data/venues.ts';
 import { formatLakhs, getDefaultAuctionConfig } from '../../engine/rules.ts';
 
+import type { CatalogSummary } from '../api.ts';
+
 interface SetupViewProps {
   onStartAuction: (config: AuctionConfig) => Promise<void>;
   isSubmitting: boolean;
+  catalogSummary?: CatalogSummary | null;
 }
 
-export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
+export function SetupView({ onStartAuction, isSubmitting, catalogSummary }: SetupViewProps) {
   const [config, setConfig] = useState<AuctionConfig>(() =>
     getDefaultAuctionConfig('MEGA_AUCTION', 'CSK')
   );
@@ -76,11 +79,11 @@ export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
             IPL Mega Auction Format
           </span>
           <p className="mt-1 text-xs leading-relaxed text-slate-300">
-            Full marquee rebuild across all 48 ordered sets with high-stakes bidding battles for elite Indian and overseas stars. Finalised squads carry straight into the IPL Tournament.
+            Full marquee rebuild across all {catalogSummary ? `${catalogSummary.totalSets} ` : ''}ordered sets with high-stakes bidding battles for elite Indian and overseas stars. Finalised squads carry straight into the IPL Tournament.
           </p>
         </div>
         <p className="font-mono text-xs font-semibold text-amber-300 tabular-nums shrink-0">
-          ₹120.00 Cr Purse · 24–25 Squad · Max 8 Overseas
+          ₹120.00 Cr Purse · 24–25 Squad · 3 WK & Balanced Mix · Max 8 Overseas
         </p>
       </section>
 
@@ -283,9 +286,21 @@ export function SetupView({ onStartAuction, isSubmitting }: SetupViewProps) {
                   }
                   className="mt-2 w-full rounded-lg border border-white/15 bg-[#050811] px-3 py-2.5 text-xs text-white focus:border-amber-400 focus:outline-none"
                 >
-                  <option value="FULL">Full Auction Pool (519 players · 48 sets)</option>
-                  <option value="STARTERS">Starters & Core Sets (~248 players)</option>
-                  <option value="COMPACT">Fast Core Sets (~203 players)</option>
+                  <option value="FULL">
+                    {catalogSummary
+                      ? `Full Auction Pool (${catalogSummary.presetCounts.FULL} players · ${catalogSummary.totalSets} sets)`
+                      : 'Full Auction Pool (All ordered sets)'}
+                  </option>
+                  <option value="STARTERS">
+                    {catalogSummary
+                      ? `Starters & Core Sets (${catalogSummary.presetCounts.STARTERS} players)`
+                      : 'Starters & Core Sets'}
+                  </option>
+                  <option value="COMPACT">
+                    {catalogSummary
+                      ? `Fast Core Sets (${catalogSummary.presetCounts.COMPACT} players)`
+                      : 'Fast Core Sets'}
+                  </option>
                 </select>
               </div>
 

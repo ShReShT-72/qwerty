@@ -9,7 +9,9 @@ import type {
   SeasonSnapshot
 } from '../shared/types.ts';
 import { FRANCHISES } from '../data/franchises.ts';
+import { PLAYER_CAREER_ENRICHMENT } from '../data/playerCareerEnrichment.ts';
 import { getCountdownSecondsForSpeed } from '../engine/rules.ts';
+import { calculateAgeFromDob } from '../shared/playerProfileUtils.ts';
 
 export type PersistenceBackend = 'disk' | 'firestore';
 
@@ -62,7 +64,34 @@ async function ensureDir(dir: string): Promise<void> {
   await fs.mkdir(dir, { recursive: true });
 }
 
-function normalizeLoadedAuction(raw: AuctionState): AuctionState {
+export function hydrateAuctionCareerEnrichment(raw: AuctionState): AuctionState {
+  const hydratePlayer = (p: AuctionState['currentPlayer']) => {
+    if (!p) return;
+    const enrichment = PLAYER_CAREER_ENRICHMENT[p.id];
+    if (!enrichment) return;
+    if (p.dateOfBirth === undefined) p.dateOfBirth = enrichment.dateOfBirth;
+    if (p.dateOfBirth) {
+      const calcAge = calculateAgeFromDob(p.dateOfBirth);
+      if (calcAge !== null) p.age = calcAge;
+    }
+    if (p.formatStats === undefined) p.formatStats = enrichment.formatStats;
+    if (p.iplFranchiseStints === undefined) p.iplFranchiseStints = enrichment.iplFranchiseStints;
+    if (p.profileAuditStatus === undefined) p.profileAuditStatus = enrichment.profileAuditStatus;
+    if (enrichment.profileAuditStatus !== 'REVIEW_REQUIRED') {
+      p.iplFranchiseHistory = enrichment.iplFranchiseHistory;
+    }
+  };
+  hydratePlayer(raw.currentPlayer);
+  for (const sold of raw.soldPlayers ?? []) {
+    if (sold?.player) hydratePlayer(sold.player);
+  }
+  return raw;
+}
+
+function normalizeLoadedAuction(
+  raw: AuctionState,
+  options?: { hydrateEnrichment?: boolean }
+): AuctionState {
   // Backward-compatible migration if any legacy save recorded MOCK_2026
   if ((raw.config.mode as string) !== 'MEGA_AUCTION') {
     raw.config.mode = 'MEGA_AUCTION';
@@ -76,12 +105,15 @@ function normalizeLoadedAuction(raw: AuctionState): AuctionState {
   if (raw.setTransition === undefined) {
     raw.setTransition = null;
   }
+  if (options?.hydrateEnrichment !== false) {
+    hydrateAuctionCareerEnrichment(raw);
+  }
   return raw;
 }
 
 export function validateImportedAuctionPayload(
   payload: unknown,
-  options?: { clone?: boolean }
+  options?: { clone?: boolean; hydrateEnrichment?: boolean }
 ): AuctionState {
   if (!payload || typeof payload !== 'object') {
     throw new Error('Invalid backup payload: expected JSON object.');
@@ -119,12 +151,14 @@ export function validateImportedAuctionPayload(
   }
 
   const target = options?.clone === false ? candidateRaw : structuredClone(candidateRaw);
-  return normalizeLoadedAuction(target as unknown as AuctionState);
+  return normalizeLoadedAuction(target as unknown as AuctionState, {
+    hydrateEnrichment: options?.hydrateEnrichment
+  });
 }
 
 export function validateImportedSeasonPayload(
   payload: unknown,
-  options?: { clone?: boolean }
+  options?: { clone?: boolean; hydrateEnrichment?: boolean }
 ): SeasonSnapshot {
   if (!payload || typeof payload !== 'object') {
     throw new Error('Invalid backup payload: expected JSON object.');
@@ -162,7 +196,9 @@ export function validateImportedSeasonPayload(
   }
 
   const target = options?.clone === false ? candidateRaw : structuredClone(candidateRaw);
-  return normalizeLoadedSeason(target as unknown as SeasonSnapshot);
+  return normalizeLoadedSeason(target as unknown as SeasonSnapshot, {
+    hydrateEnrichment: options?.hydrateEnrichment
+  });
 }
 
 export async function saveAuctionToDisk(state: AuctionState): Promise<void> {
@@ -245,7 +281,31 @@ export async function listSavedAuctions(): Promise<SavedAuctionMeta[]> {
   return items;
 }
 
-function normalizeLoadedSeason(raw: SeasonSnapshot): SeasonSnapshot {
+export function hydrateSeasonCareerEnrichment(raw: SeasonSnapshot): SeasonSnapshot {
+  for (const f of FRANCHISES) {
+    const team = raw.franchises?.[f.code];
+    if (!team || !Array.isArray(team.squad)) continue;
+    for (const p of team.squad) {
+      const enrichment = PLAYER_CAREER_ENRICHMENT[p.playerId];
+      if (!enrichment) continue;
+      if (p.dateOfBirth === undefined) p.dateOfBirth = enrichment.dateOfBirth;
+      if (p.dateOfBirth) {
+        const calcAge = calculateAgeFromDob(p.dateOfBirth);
+        if (calcAge !== null) p.age = calcAge;
+      }
+      if (p.formatStats === undefined) p.formatStats = enrichment.formatStats;
+      if (p.iplFranchiseStints === undefined) p.iplFranchiseStints = enrichment.iplFranchiseStints;
+      if (p.iplFranchiseHistory === undefined) p.iplFranchiseHistory = enrichment.iplFranchiseHistory;
+      if (p.profileAuditStatus === undefined) p.profileAuditStatus = enrichment.profileAuditStatus;
+    }
+  }
+  return raw;
+}
+
+function normalizeLoadedSeason(
+  raw: SeasonSnapshot,
+  options?: { hydrateEnrichment?: boolean }
+): SeasonSnapshot {
   const tc = raw.tournamentConfig as SeasonSnapshot['tournamentConfig'] & {
     minRestDays?: number;
     matchesPerDay?: number;
@@ -283,6 +343,9 @@ function normalizeLoadedSeason(raw: SeasonSnapshot): SeasonSnapshot {
   if (raw.runnerUp === undefined) raw.runnerUp = null;
   if (raw.scheduleGeneratedAt === undefined) raw.scheduleGeneratedAt = null;
   if (raw.scheduleValidation === undefined) raw.scheduleValidation = null;
+  if (options?.hydrateEnrichment !== false) {
+    hydrateSeasonCareerEnrichment(raw);
+  }
   return raw;
 }
 

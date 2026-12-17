@@ -26,11 +26,22 @@ import type {
   VenueProfile
 } from '../shared/types.ts';
 
+export interface CatalogSummary {
+  totalPlayers: number;
+  totalSets: number;
+  presetCounts: {
+    FULL: number;
+    STARTERS: number;
+    COMPACT: number;
+  };
+}
+
 export interface CatalogResponse {
   mode: AuctionMode;
   franchises: FranchiseInfo[];
   venues: VenueProfile[];
   defaultConfigs: Record<AuctionMode, AuctionConfig>;
+  catalogSummary?: CatalogSummary;
   players: AuctionPlayer[];
 }
 
@@ -335,6 +346,7 @@ export const api = {
     seasonId: string,
     fixtureId: string,
     payload: {
+      franchiseCode?: FranchiseCode;
       selection?: Partial<TeamMatchSelection>;
       confirm?: boolean;
       copyFromPrevious?: boolean;
@@ -360,13 +372,14 @@ export const api = {
 
   reopenMatchSelection(
     seasonId: string,
-    fixtureId: string
+    fixtureId: string,
+    franchiseCode?: FranchiseCode
   ): Promise<{ season: SeasonSnapshot; fixture: TournamentFixture }> {
     return requestJson<{ season: SeasonSnapshot; fixture: TournamentFixture }>(
       `/api/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(fixtureId)}/selection`,
       {
         method: 'PUT',
-        body: JSON.stringify({ reopen: true })
+        body: JSON.stringify(franchiseCode ? { reopen: true, franchiseCode } : { reopen: true })
       }
     );
   },

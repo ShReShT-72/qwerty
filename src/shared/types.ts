@@ -80,13 +80,61 @@ export interface PlayerAttributes {
   recentForm: number; // 1-100
 }
 
+export interface FormatBattingStats {
+  matches: number;
+  innings: number;
+  runs: number | null;
+  highestScore: string | null;
+  battingAvg: number | null;
+  strikeRate: number | null;
+  centuries: number | null;
+  halfCenturies: number | null;
+  fours: number | null;
+  sixes: number | null;
+}
+
+export interface FormatBowlingStats {
+  matches: number;
+  innings: number;
+  wickets: number | null;
+  bowlingAvg: number | null;
+  economy: number | null;
+  bowlingStrikeRate: number | null;
+  bestBowling: string | null;
+  fiveWickets: number | null;
+}
+
+export interface FormatCareerRecord {
+  batting: FormatBattingStats;
+  bowling: FormatBowlingStats;
+}
+
+export interface CareerFormatStatsSet {
+  ipl: FormatCareerRecord | null;
+  t20: FormatCareerRecord | null;
+  odi: FormatCareerRecord | null;
+  test: FormatCareerRecord | null;
+}
+
+export interface IplFranchiseStint {
+  franchiseCode: string;
+  franchiseName: string;
+  seasons: number[];
+  matches: number;
+  isCurrent?: boolean;
+}
+
+export type ProfileAuditStatus = 'VERIFIED' | 'PARTIAL' | 'REVIEW_REQUIRED';
+
 export interface PlayerProfile {
   id: string;
   name: string;
   nationality: string;
   isOverseas: boolean;
+  dateOfBirth?: string | null;
   age: number | null;
   iplFranchiseHistory: FranchiseCode[];
+  iplFranchiseStints?: IplFranchiseStint[];
   role: PlayingRole;
   tacticalTags: TacticalRoleTag[];
   battingStyle: string;
@@ -103,6 +151,8 @@ export interface PlayerProfile {
   customFairPriceMinLakhs?: number | null;
   customFairPriceMaxLakhs?: number | null;
   stats: PlayerStats;
+  formatStats?: CareerFormatStatsSet | null;
+  profileAuditStatus?: ProfileAuditStatus;
   recentPerformance: string;
   attributes: PlayerAttributes;
 }
@@ -660,10 +710,14 @@ export interface ImpactSubstitutionRecord {
   inningsNumber: 1 | 2;
   subInPlayerId: string;
   subInPlayerName: string;
+  subInRole?: PlayingRole;
   replacedPlayerId: string;
   replacedPlayerName: string;
+  replacedRole?: PlayingRole;
   overText: string;
   reason: string;
+  usedPrimaryImpactPlayer?: boolean;
+  nextInningsRole?: 'BAT' | 'BOWL';
 }
 
 export interface MatchCommentaryEntry {
@@ -841,9 +895,14 @@ export interface TournamentPlayerSeasonStats {
 export interface TournamentPlayerRecord extends AcquiredPlayer {
   battingStyle: string;
   bowlingStyle: string;
+  dateOfBirth?: string | null;
   age: number | null;
+  iplFranchiseHistory?: FranchiseCode[];
+  iplFranchiseStints?: IplFranchiseStint[];
   attributes: PlayerAttributes;
   careerStats: PlayerStats;
+  formatStats?: CareerFormatStatsSet | null;
+  profileAuditStatus?: ProfileAuditStatus;
   seasonStats: TournamentPlayerSeasonStats;
   isAvailable: boolean;
 }
@@ -851,7 +910,7 @@ export interface TournamentPlayerRecord extends AcquiredPlayer {
 export interface SquadComplianceIssue {
   franchiseCode: FranchiseCode;
   severity: 'ERROR' | 'WARNING';
-  code: 'MIN_SQUAD_SHORT' | 'OVERSEAS_EXCEEDED' | 'NO_WICKETKEEPER' | 'LOW_BOWLERS';
+  code: 'MIN_SQUAD_SHORT' | 'OVERSEAS_EXCEEDED' | 'NO_WICKETKEEPER' | 'LOW_BOWLERS' | 'ROLE_IMBALANCE';
   message: string;
 }
 

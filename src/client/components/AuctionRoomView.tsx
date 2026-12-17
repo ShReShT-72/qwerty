@@ -20,10 +20,12 @@ import {
   getBidIncrementLakhs,
   getNextBidAmountLakhs
 } from '../../engine/rules.ts';
+import { getMandatoryRoleGaps } from '../../engine/squadOptimizer.ts';
 import { api } from '../api.ts';
 import { soundFX } from '../soundEffects.ts';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
 import { PlayerDetailModal } from './PlayerDetailModal.tsx';
+import { getDynamicPlayerAge, getSummaryFormatStats } from '../../shared/playerProfileUtils.ts';
 import { SquadDrawerModal } from './SquadDrawerModal.tsx';
 import { AuctionPlayerPoolView } from './AuctionPlayerPoolView.tsx';
 import { SaveGameButton } from './PortableSaveModals.tsx';
@@ -200,6 +202,12 @@ export function AuctionRoomView({
 
   const userFranchise = auctionState.franchises[auctionState.config.userFranchise];
   const userInfo = FRANCHISE_BY_CODE[auctionState.config.userFranchise];
+  const userRoleGaps = getMandatoryRoleGaps(
+    userInfo.code,
+    userFranchise.squad,
+    auctionState.config
+  );
+  const slotsLeftInMax = Math.max(0, auctionState.config.maxSquadSize - userFranchise.squad.length);
   const player = auctionState.currentPlayer;
   const activeVenue = VENUE_BY_ID[auctionState.config.activeVenueId];
 
@@ -639,6 +647,12 @@ export function AuctionRoomView({
                     Squad {userFranchise.squad.length}/{auctionState.config.maxSquadSize} ·
                     Overseas {userFranchise.analysis.overseasCount}/{auctionState.config.maxOverseas}
                   </p>
+                  <p className="mt-1 font-mono text-[11px] text-slate-300 tabular-nums">
+                    WK {userRoleGaps.counts.wicketkeepers}/{userRoleGaps.reqs.targetWicketkeepers} ·
+                    Bat {userRoleGaps.counts.batters}/{userRoleGaps.reqs.minBatters} ·
+                    AR {userRoleGaps.counts.allRounders}/{userRoleGaps.reqs.minAllRounders} ·
+                    Bowl {userRoleGaps.counts.specialistBowlers}/{userRoleGaps.reqs.minSpecialistBowlers}
+                  </p>
                 </div>
 
                 <p className="text-xs text-slate-400 leading-relaxed">
@@ -1023,9 +1037,15 @@ export function AuctionRoomView({
                           {player.name}
                         </h2>
 
-                        <p className="mt-1 text-xs sm:text-sm font-semibold text-slate-200">
-                          {player.role} · {player.nationality}
-                        </p>
+                        {(() => {
+                          const age = getDynamicPlayerAge(player);
+                          return (
+                            <p className="mt-1 text-xs sm:text-sm font-semibold text-slate-200">
+                              {player.role} · {player.nationality}
+                              {age !== null ? ` · Age ${age}` : ''}
+                            </p>
+                          );
+                        })()}
 
                         <p className="mt-1 text-[11px] sm:text-xs text-slate-400 leading-relaxed break-words">
                           {player.battingStyle} · {player.bowlingStyle} · {player.nationalTeamStatus} · Last Yr{' '}
@@ -1040,51 +1060,68 @@ export function AuctionRoomView({
                     </div>
 
                     {/* 4-Metric Hairline Stat Strip */}
-                    <div className="grid grid-cols-2 divide-y divide-white/[0.08] border-y border-white/[0.08] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-                      <div className="py-2 pr-2 sm:py-2.5 sm:pr-3">
-                        <p className="text-[11px] text-slate-400">Matches</p>
-                        <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-white tabular-nums">
-                          {player.stats.matches ?? 'Unavailable'}
-                        </p>
-                      </div>
-                      {player.role === 'Fast Bowler' || player.role === 'Spin Bowler' ? (
-                        <>
-                          <div className="py-2 pl-2 sm:py-2.5 sm:px-3">
-                            <p className="text-[11px] text-slate-400">Wickets</p>
+                    {(() => {
+                      const summary = getSummaryFormatStats(player.stats, player.formatStats);
+                      const formatTag =
+                        summary.sourceFormat === 'IPL'
+                          ? 'IPL'
+                          : summary.sourceFormat === 'T20'
+                            ? 'T20I'
+                            : null;
+                      return (
+                        <div className="grid grid-cols-2 divide-y divide-white/[0.08] border-y border-white/[0.08] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                          <div className="py-2 pr-2 sm:py-2.5 sm:pr-3">
+                            <p className="text-[11px] text-slate-400">
+                              {formatTag ? `${formatTag} Matches` : 'Matches'}
+                            </p>
                             <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-white tabular-nums">
-                              {player.stats.wickets ?? 'Unavailable'}
+                              {summary.matches ?? 'Unavailable'}
                             </p>
                           </div>
-                          <div className="py-2 pr-2 sm:py-2.5 sm:px-3">
-                            <p className="text-[11px] text-slate-400">Economy</p>
-                            <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-white tabular-nums">
-                              {player.stats.economy ?? 'Unavailable'}
+                          {player.role === 'Fast Bowler' || player.role === 'Spin Bowler' ? (
+                            <>
+                              <div className="py-2 pl-2 sm:py-2.5 sm:px-3">
+                                <p className="text-[11px] text-slate-400">
+                                  {formatTag ? `${formatTag} Wickets` : 'Wickets'}
+                                </p>
+                                <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-white tabular-nums">
+                                  {summary.wickets ?? 'Unavailable'}
+                                </p>
+                              </div>
+                              <div className="py-2 pr-2 sm:py-2.5 sm:px-3">
+                                <p className="text-[11px] text-slate-400">Economy</p>
+                                <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-white tabular-nums">
+                                  {summary.economy !== null ? summary.economy.toFixed(2) : 'Unavailable'}
+                                </p>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="py-2 pl-2 sm:py-2.5 sm:px-3">
+                                <p className="text-[11px] text-slate-400">
+                                  {formatTag ? `${formatTag} Runs` : 'Runs'}
+                                </p>
+                                <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-white tabular-nums">
+                                  {summary.runs ?? 'Unavailable'}
+                                </p>
+                              </div>
+                              <div className="py-2 pr-2 sm:py-2.5 sm:px-3">
+                                <p className="text-[11px] text-slate-400">Strike Rate</p>
+                                <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-white tabular-nums">
+                                  {summary.strikeRate !== null ? summary.strikeRate.toFixed(1) : 'Unavailable'}
+                                </p>
+                              </div>
+                            </>
+                          )}
+                          <div className="py-2 pl-2 sm:py-2.5 sm:pl-3">
+                            <p className="text-[11px] text-slate-400">Est. Fair Value</p>
+                            <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-emerald-400 tabular-nums">
+                              {formatLakhs(player.fairMarketValueLakhs)}
                             </p>
                           </div>
-                        </>
-                      ) : (
-                        <>
-                          <div className="py-2 pl-2 sm:py-2.5 sm:px-3">
-                            <p className="text-[11px] text-slate-400">Runs</p>
-                            <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-white tabular-nums">
-                              {player.stats.runs ?? 'Unavailable'}
-                            </p>
-                          </div>
-                          <div className="py-2 pr-2 sm:py-2.5 sm:px-3">
-                            <p className="text-[11px] text-slate-400">Strike Rate</p>
-                            <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-white tabular-nums">
-                              {player.stats.strikeRate ?? 'Unavailable'}
-                            </p>
-                          </div>
-                        </>
-                      )}
-                      <div className="py-2 pl-2 sm:py-2.5 sm:pl-3">
-                        <p className="text-[11px] text-slate-400">Est. Fair Value</p>
-                        <p className="mt-0.5 font-mono text-base sm:text-lg font-bold text-emerald-400 tabular-nums">
-                          {formatLakhs(player.fairMarketValueLakhs)}
-                        </p>
-                      </div>
-                    </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Base Price & Scouting Report Strip */}
@@ -1346,32 +1383,80 @@ export function AuctionRoomView({
                 </span>
               </div>
               <div className="flex justify-between">
-                <span>Openers</span>
-                <span className="font-mono text-white tabular-nums">{userFranchise.analysis.openers}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Middle</span>
-                <span className="font-mono text-white tabular-nums">{userFranchise.analysis.middleOrder}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Finishers</span>
-                <span className="font-mono text-white tabular-nums">{userFranchise.analysis.finishers}</span>
-              </div>
-              <div className="flex justify-between">
                 <span>Keepers</span>
-                <span className="font-mono text-white tabular-nums">{userFranchise.analysis.wicketkeepers}</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    userRoleGaps.wkGap === 0 ? 'text-emerald-400' : 'text-amber-300'
+                  }`}
+                >
+                  {userRoleGaps.counts.wicketkeepers}/{userRoleGaps.reqs.targetWicketkeepers}
+                </span>
               </div>
               <div className="flex justify-between">
-                <span>Pace / Death</span>
-                <span className="font-mono text-white tabular-nums">
-                  {userFranchise.analysis.paceBowlers} / {userFranchise.analysis.deathBowlers}
+                <span>Batters</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    userRoleGaps.batGap === 0 ? 'text-emerald-400' : 'text-white'
+                  }`}
+                >
+                  {userRoleGaps.counts.batters}/{userRoleGaps.reqs.minBatters}+
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>All-Rounders</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    userRoleGaps.arGap === 0 ? 'text-emerald-400' : 'text-white'
+                  }`}
+                >
+                  {userRoleGaps.counts.allRounders}/{userRoleGaps.reqs.minAllRounders}+
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Pace</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    userRoleGaps.paceGap === 0 ? 'text-emerald-400' : 'text-white'
+                  }`}
+                >
+                  {userRoleGaps.counts.purePaceBowlers}/{userRoleGaps.reqs.minPaceBowlers}+
                 </span>
               </div>
               <div className="flex justify-between">
                 <span>Spinners</span>
-                <span className="font-mono text-white tabular-nums">{userFranchise.analysis.spinBowlers}</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    userRoleGaps.spinGap === 0 ? 'text-emerald-400' : 'text-white'
+                  }`}
+                >
+                  {userRoleGaps.counts.pureSpinBowlers}/{userRoleGaps.reqs.minSpinBowlers}+
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Openers</span>
+                <span className="font-mono text-white tabular-nums">{userFranchise.analysis.openers}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Mid / Fin</span>
+                <span className="font-mono text-white tabular-nums">
+                  {userFranchise.analysis.middleOrder} / {userFranchise.analysis.finishers}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Death</span>
+                <span className="font-mono text-white tabular-nums">
+                  {userFranchise.analysis.deathBowlers}
+                </span>
               </div>
             </div>
+
+            {userRoleGaps.totalMandatoryGaps > 0 && slotsLeftInMax <= userRoleGaps.totalMandatoryGaps + 1 && (
+              <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 leading-snug">
+                <strong className="font-semibold text-amber-300">Slot Lock Active:</strong>{' '}
+                {userRoleGaps.totalMandatoryGaps} of {slotsLeftInMax} remaining slot
+                {slotsLeftInMax === 1 ? '' : 's'} reserved for {userRoleGaps.missingRoleLabels.join(', ')}.
+              </div>
+            )}
 
             {userFranchise.analysis.weaknesses.length > 0 && (
               <div className="text-xs">

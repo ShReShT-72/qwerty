@@ -26,10 +26,10 @@ export const FRANCHISES: FranchiseInfo[] = [
         openers: 3,
         middleOrder: 4,
         finishers: 3,
-        wicketkeepers: 2,
+        wicketkeepers: 3,
         paceBowlers: 5,
         spinBowlers: 4,
-        allRounders: 5
+        allRounders: 6
       }
     }
   },
@@ -58,10 +58,10 @@ export const FRANCHISES: FranchiseInfo[] = [
         openers: 3,
         middleOrder: 4,
         finishers: 3,
-        wicketkeepers: 2,
+        wicketkeepers: 3,
         paceBowlers: 6,
         spinBowlers: 3,
-        allRounders: 4
+        allRounders: 5
       }
     }
   },
@@ -90,10 +90,10 @@ export const FRANCHISES: FranchiseInfo[] = [
         openers: 3,
         middleOrder: 4,
         finishers: 3,
-        wicketkeepers: 2,
+        wicketkeepers: 3,
         paceBowlers: 6,
         spinBowlers: 3,
-        allRounders: 4
+        allRounders: 5
       }
     }
   },
@@ -122,10 +122,10 @@ export const FRANCHISES: FranchiseInfo[] = [
         openers: 3,
         middleOrder: 4,
         finishers: 3,
-        wicketkeepers: 2,
+        wicketkeepers: 3,
         paceBowlers: 5,
         spinBowlers: 4,
-        allRounders: 5
+        allRounders: 6
       }
     }
   },
@@ -154,10 +154,10 @@ export const FRANCHISES: FranchiseInfo[] = [
         openers: 3,
         middleOrder: 4,
         finishers: 2,
-        wicketkeepers: 2,
+        wicketkeepers: 3,
         paceBowlers: 5,
         spinBowlers: 3,
-        allRounders: 4
+        allRounders: 5
       }
     }
   },
@@ -186,10 +186,10 @@ export const FRANCHISES: FranchiseInfo[] = [
         openers: 3,
         middleOrder: 4,
         finishers: 2,
-        wicketkeepers: 2,
+        wicketkeepers: 3,
         paceBowlers: 5,
         spinBowlers: 4,
-        allRounders: 4
+        allRounders: 5
       }
     }
   },
@@ -218,10 +218,10 @@ export const FRANCHISES: FranchiseInfo[] = [
         openers: 3,
         middleOrder: 4,
         finishers: 3,
-        wicketkeepers: 2,
+        wicketkeepers: 3,
         paceBowlers: 6,
         spinBowlers: 3,
-        allRounders: 4
+        allRounders: 5
       }
     }
   },
@@ -250,10 +250,10 @@ export const FRANCHISES: FranchiseInfo[] = [
         openers: 3,
         middleOrder: 4,
         finishers: 3,
-        wicketkeepers: 2,
+        wicketkeepers: 3,
         paceBowlers: 6,
         spinBowlers: 3,
-        allRounders: 4
+        allRounders: 5
       }
     }
   },
@@ -282,10 +282,10 @@ export const FRANCHISES: FranchiseInfo[] = [
         openers: 3,
         middleOrder: 4,
         finishers: 3,
-        wicketkeepers: 2,
+        wicketkeepers: 3,
         paceBowlers: 6,
         spinBowlers: 3,
-        allRounders: 4
+        allRounders: 5
       }
     }
   },
@@ -314,10 +314,10 @@ export const FRANCHISES: FranchiseInfo[] = [
         openers: 3,
         middleOrder: 4,
         finishers: 3,
-        wicketkeepers: 2,
+        wicketkeepers: 3,
         paceBowlers: 5,
         spinBowlers: 4,
-        allRounders: 5
+        allRounders: 6
       }
     }
   }

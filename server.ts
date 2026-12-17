@@ -19,7 +19,7 @@ import type {
   VenueDistributionMode
 } from './src/shared/types.ts';
 import { FRANCHISES, FRANCHISE_BY_CODE } from './src/data/franchises.ts';
-import { getCatalogPlayersForMode } from './src/data/players.ts';
+import { getCatalogPlayersForMode, SET_ORDER } from './src/data/players.ts';
 import { DEFAULT_SIMULATED_CONDITIONS, IPL_VENUES, VENUE_BY_ID } from './src/data/venues.ts';
 import {
   accelerateAuctionWithAI,
@@ -29,6 +29,7 @@ import {
   buildAuctionResultsReport,
   confirmSetTransition,
   createInitialAuctionState,
+  getCatalogPresetCounts,
   pauseAuction,
   resolveLotInstantAI,
   startBiddingForCurrentLot,
@@ -240,6 +241,11 @@ app.get('/api/catalog', (req, res) => {
     venues: IPL_VENUES,
     defaultConfigs: {
       MEGA_AUCTION: getDefaultAuctionConfig('MEGA_AUCTION', 'CSK')
+    },
+    catalogSummary: {
+      totalPlayers: players.length,
+      totalSets: SET_ORDER.length,
+      presetCounts: getCatalogPresetCounts()
     },
     players
   });
@@ -1026,12 +1032,21 @@ app.put('/api/seasons/:id/matches/:fixtureId/selection', async (req, res) => {
       }
 
       if (req.body?.reopen === true) {
-        const fixture = reopenMatchSelectionForSeason(season, fixtureId);
+        const targetCode =
+          typeof req.body?.franchiseCode === 'string' && req.body.franchiseCode in FRANCHISE_BY_CODE
+            ? (req.body.franchiseCode as FranchiseCode)
+            : undefined;
+        const fixture = reopenMatchSelectionForSeason(season, fixtureId, targetCode);
         await persistSeasonOrInvalidate(season);
         return { status: 200 as const, body: { season, fixture } };
       }
 
+      const targetCode =
+        typeof req.body?.franchiseCode === 'string' && req.body.franchiseCode in FRANCHISE_BY_CODE
+          ? (req.body.franchiseCode as FranchiseCode)
+          : undefined;
       const outcome = updateMatchSelectionForSeason(season, fixtureId, {
+        franchiseCode: targetCode,
         selection: req.body?.selection,
         confirm: req.body?.confirm === true,
         copyFromPrevious: req.body?.copyFromPrevious === true,

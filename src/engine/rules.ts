@@ -9,6 +9,7 @@ import type {
 } from '../shared/types.ts';
 import { DEFAULT_SIMULATED_CONDITIONS } from '../data/venues.ts';
 import { FRANCHISE_BY_CODE } from '../data/franchises.ts';
+import { getMandatoryRoleGaps } from './squadOptimizer.ts';
 
 export const MIN_PLAYER_RESERVE_LAKHS = 30; // Minimum base price kept in reserve for mandatory unfilled slots
 
@@ -93,12 +94,18 @@ export interface BidValidationResult {
   reason: string;
 }
 
+export interface BidValidationOptions {
+  allowEmergencyOverflowWK?: boolean;
+  skipRoleReservation?: boolean;
+}
+
 export function canFranchiseBid(
   franchise: FranchiseState,
   bidAmountLakhs: number,
   player: AuctionPlayer,
   config: AuctionConfig,
-  currentHighestBidder: FranchiseCode | null
+  currentHighestBidder: FranchiseCode | null,
+  options?: BidValidationOptions
 ): BidValidationResult {
   if (franchise.withdrawnCurrentLot) {
     return { allowed: false, reason: 'Franchise already withdrew from this lot.' };
@@ -131,6 +138,37 @@ export function canFranchiseBid(
       reason: `Must reserve funds to reach ${config.minSquadSize} minimum players (max safe bid ${formatLakhs(maxSafeBid)}).`
     };
   }
+
+  const {
+    reqs,
+    counts,
+    totalMandatoryGaps,
+    missingRoleLabels,
+    doesRoleFillGap
+  } = getMandatoryRoleGaps(franchise.code, franchise.squad, config);
+
+  if (
+    !options?.allowEmergencyOverflowWK &&
+    player.role === 'Wicketkeeper Batter' &&
+    counts.wicketkeepers >= reqs.maxPreferredWicketkeepers
+  ) {
+    return {
+      allowed: false,
+      reason: `Wicketkeeper quota complete (${counts.wicketkeepers}/${reqs.maxPreferredWicketkeepers}). Reserve remaining slots for batters, all-rounders, and bowlers.`
+    };
+  }
+
+  if (!options?.skipRoleReservation && totalMandatoryGaps > 0) {
+    const slotsRemainingInMaxAfter = Math.max(0, config.maxSquadSize - (counts.totalPlayers + 1));
+    const gapsRemainingAfter = totalMandatoryGaps - (doesRoleFillGap(player.role) ? 1 : 0);
+    if (slotsRemainingInMaxAfter < gapsRemainingAfter) {
+      return {
+        allowed: false,
+        reason: `Must reserve remaining squad slots for required team mix (needs ${missingRoleLabels.join(', ')}).`
+      };
+    }
+  }
+
   return { allowed: true, reason: 'Valid bid.' };
 }
 

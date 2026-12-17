@@ -20,30 +20,35 @@ import {
   getPlayerBattingRating,
   getPlayerBowlingRating,
   isEligibleBowler,
+  isEligibleWicketkeeper,
   isPlayerImpactEligible,
   isSpecialistWicketkeeper,
+  selectDefaultWicketkeeper,
   validateTeamMatchSelection
 } from '../../engine/matchPrepEngine.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 import type {
+  FranchiseCode,
   PlayingRole,
   SeasonSnapshot,
   TeamMatchSelection,
   TournamentFixture,
   TournamentPlayerRecord
 } from '../../shared/types.ts';
+import { getSummaryFormatStats } from '../../shared/playerProfileUtils.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
 import { SaveGameButton } from './PortableSaveModals.tsx';
 
 interface PlayingXISelectionViewProps {
   season: SeasonSnapshot;
   fixture: TournamentFixture;
+  editingFranchiseCode?: FranchiseCode | null;
   previousSelectionAvailable: boolean;
   busy: boolean;
-  onSaveDraft: (selection: TeamMatchSelection) => Promise<void>;
-  onConfirmSelection: (selection: TeamMatchSelection) => Promise<void>;
-  onReusePrevious: () => Promise<void>;
-  onAutoSuggest: () => Promise<void>;
+  onSaveDraft: (selection: TeamMatchSelection, franchiseCode: FranchiseCode) => Promise<void>;
+  onConfirmSelection: (selection: TeamMatchSelection, franchiseCode: FranchiseCode) => Promise<void>;
+  onReusePrevious: (franchiseCode: FranchiseCode) => Promise<void>;
+  onAutoSuggest: (franchiseCode: FranchiseCode) => Promise<void>;
   onBackToCalendar: () => void;
   onProceedToToss: () => void;
   onSaveGame?: () => void | Promise<void>;
@@ -75,8 +80,10 @@ function shortRole(role: PlayingRole): string {
 }
 
 function formatCareerSummary(p: TournamentPlayerRecord): string {
-  const s = p.careerStats;
+  const s = getSummaryFormatStats(p.careerStats, p.formatStats);
   const parts: string[] = [];
+  if (s.sourceFormat === 'IPL') parts.push('IPL');
+  else if (s.sourceFormat === 'T20') parts.push('T20I');
   if (s.matches !== null) parts.push(`${s.matches}M`);
   if (s.runs !== null && (s.wickets === null || p.role === 'Batter' || p.role === 'Wicketkeeper Batter' || p.role === 'Batting All-rounder')) {
     parts.push(`${s.runs}R`);
@@ -133,13 +140,13 @@ function syncDraftWithSquad(
   const viceCaptainId =
     xiSet.has(raw.viceCaptainId) && raw.viceCaptainId !== captainId ? raw.viceCaptainId : '';
 
-  let wicketkeeperId = xiSet.has(raw.wicketkeeperId) ? raw.wicketkeeperId : '';
+  const xiPlayers = xi
+    .map((id) => byId.get(id))
+    .filter((p): p is TournamentPlayerRecord => Boolean(p));
+  const curWk = xiSet.has(raw.wicketkeeperId) ? byId.get(raw.wicketkeeperId) : undefined;
+  let wicketkeeperId = curWk && isEligibleWicketkeeper(curWk) ? curWk.playerId : '';
   if (!wicketkeeperId) {
-    const wk = xi.find((id) => {
-      const p = byId.get(id);
-      return Boolean(p && isSpecialistWicketkeeper(p));
-    });
-    if (wk) wicketkeeperId = wk;
+    wicketkeeperId = selectDefaultWicketkeeper(xiPlayers)?.playerId ?? '';
   }
 
   const substituteBenchIds = squad
@@ -173,6 +180,7 @@ function syncDraftWithSquad(
 export function PlayingXISelectionView({
   season,
   fixture,
+  editingFranchiseCode = null,
   previousSelectionAvailable,
   busy,
   onSaveDraft,
@@ -197,9 +205,36 @@ export function PlayingXISelectionView({
 
   const userIsHome = activeControlledCode === fixture.homeFranchise;
   const userIsAway = activeControlledCode === fixture.awayFranchise;
-  const activeTeamCode = activeControlledCode ?? season.userFranchise;
-  const userTeam = season.franchises[activeTeamCode];
-  const oppCode = userIsHome ? fixture.awayFranchise : fixture.homeFranchise;
+
+  // Determine which team is currently being edited:
+  // 1) Explicit editingFranchiseCode passed from prompt
+  // 2) Single unconfirmed side (survives page reload / portable restore)
+  // 3) User's controlled franchise in this fixture
+  const resolvedTargetCode: FranchiseCode = (() => {
+    if (
+      editingFranchiseCode &&
+      (editingFranchiseCode === fixture.homeFranchise ||
+        editingFranchiseCode === fixture.awayFranchise)
+    ) {
+      return editingFranchiseCode;
+    }
+    if (prep) {
+      if (!prep.homeSelection.isConfirmed && prep.awaySelection.isConfirmed) {
+        return fixture.homeFranchise;
+      }
+      if (!prep.awaySelection.isConfirmed && prep.homeSelection.isConfirmed) {
+        return fixture.awayFranchise;
+      }
+    }
+    return activeControlledCode ?? fixture.homeFranchise;
+  })();
+
+  const editingIsHome = resolvedTargetCode === fixture.homeFranchise;
+  const isEditingUserSide = activeControlledCode !== null && resolvedTargetCode === activeControlledCode;
+  const isEditingOpponent = activeControlledCode !== null && resolvedTargetCode !== activeControlledCode;
+
+  const userTeam = season.franchises[resolvedTargetCode];
+  const oppCode = editingIsHome ? fixture.awayFranchise : fixture.homeFranchise;
   const oppTeam = season.franchises[oppCode];
   const venue = VENUE_BY_ID[fixture.venueId] ?? IPL_VENUES[0];
   const effectiveControlSettings =
@@ -207,10 +242,24 @@ export function PlayingXISelectionView({
 
   const serverUserSelection = useMemo(() => {
     if (!prep) return null;
-    if (userIsHome) return prep.homeSelection;
-    if (userIsAway) return prep.awaySelection;
-    return prep.homeSelection;
-  }, [prep, userIsHome, userIsAway]);
+    return editingIsHome ? prep.homeSelection : prep.awaySelection;
+  }, [prep, editingIsHome]);
+
+  const hasPreviousForEditedTeam = useMemo(() => {
+    const currentIdx = season.fixtures.findIndex((f) => f.id === fixture.id);
+    const found = season.fixtures.some((f, idx) => {
+      if (f.id === fixture.id || f.status !== 'COMPLETED') return false;
+      if (currentIdx !== -1 && idx >= currentIdx) return false;
+      const sel =
+        f.homeFranchise === userTeam.code
+          ? f.preparation?.homeSelection
+          : f.awayFranchise === userTeam.code
+            ? f.preparation?.awaySelection
+            : null;
+      return Boolean(sel?.isConfirmed);
+    });
+    return found || (isEditingUserSide && previousSelectionAvailable);
+  }, [season.fixtures, fixture.id, userTeam.code, isEditingUserSide, previousSelectionAvailable]);
 
   const [draft, setDraft] = useState<TeamMatchSelection>(() =>
     serverUserSelection
@@ -221,7 +270,7 @@ export function PlayingXISelectionView({
         )
       : {
           franchiseCode: userTeam.code,
-          isHuman: true,
+          isHuman: isEditingUserSide,
           playingXIIds: [],
           captainId: '',
           viceCaptainId: '',
@@ -239,10 +288,12 @@ export function PlayingXISelectionView({
   const [searchQuery, setSearchQuery] = useState('');
   const [draggedBatId, setDraggedBatId] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [manualWkSelected, setManualWkSelected] = useState(false);
 
   // Sync local draft whenever server updates selection (e.g. Reuse Previous / Auto-Suggest / Reload)
   useEffect(() => {
     if (!serverUserSelection) return;
+    setManualWkSelected(false);
     setDraft(
       syncDraftWithSquad(
         serverUserSelection,
@@ -292,8 +343,11 @@ export function PlayingXISelectionView({
       });
   }, [userTeam.squad, draft.playingXIIds, roleFilter, searchQuery]);
 
-  // Notice for AI vs AI spectator fixtures
-  if (!userIsHome && !userIsAway && prep) {
+  // Notice for AI vs AI spectator fixtures when neither side was explicitly opened for manual editing
+  const hasUnconfirmedSide = Boolean(
+    prep && (!prep.homeSelection.isConfirmed || !prep.awaySelection.isConfirmed)
+  );
+  if (!userIsHome && !userIsAway && prep && !editingFranchiseCode && !hasUnconfirmedSide) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 space-y-6">
         <div className="rounded-xl border border-white/[0.08] bg-[#0B111E] p-8 space-y-4 text-center">
@@ -346,6 +400,9 @@ export function PlayingXISelectionView({
     setStatusNotice(null);
 
     if (xiSet.has(player.playerId)) {
+      if (draft.wicketkeeperId === player.playerId) {
+        setManualWkSelected(false);
+      }
       const nextXI = draft.playingXIIds.filter((id) => id !== player.playerId);
       setDraft((prev) =>
         syncDraftWithSquad(
@@ -369,11 +426,18 @@ export function PlayingXISelectionView({
     }
 
     const nextXI = [...draft.playingXIIds, player.playerId];
-    setDraft((prev) =>
-      syncDraftWithSquad(
+    setDraft((prev) => {
+      const currentWkPlayer = prev.wicketkeeperId ? squadMap.get(prev.wicketkeeperId) : undefined;
+      const shouldPromoteDesignatedWk =
+        !manualWkSelected &&
+        isSpecialistWicketkeeper(player) &&
+        (!currentWkPlayer || !isSpecialistWicketkeeper(currentWkPlayer));
+
+      return syncDraftWithSquad(
         {
           ...prev,
           playingXIIds: nextXI,
+          wicketkeeperId: shouldPromoteDesignatedWk ? '' : prev.wicketkeeperId,
           battingOrderIds: [...prev.battingOrderIds, player.playerId],
           preferredBowlerIds: isEligibleBowler(player)
             ? [...prev.preferredBowlerIds, player.playerId]
@@ -387,8 +451,8 @@ export function PlayingXISelectionView({
         },
         userTeam.squad,
         season.tournamentConfig.impactPlayerEnabled
-      )
-    );
+      );
+    });
   };
 
   const moveBattingOrder = (index: number, delta: -1 | 1) => {
@@ -470,10 +534,11 @@ export function PlayingXISelectionView({
   };
 
   const handleClearXI = () => {
-    setStatusNotice('Playing XI cleared. Select 11 players from your auction squad.');
+    setManualWkSelected(false);
+    setStatusNotice(`Playing XI cleared. Select 11 players for ${userTeam.code}.`);
     setDraft({
       franchiseCode: userTeam.code,
-      isHuman: true,
+      isHuman: isEditingUserSide,
       playingXIIds: [],
       captainId: '',
       viceCaptainId: '',
@@ -494,11 +559,15 @@ export function PlayingXISelectionView({
     .filter((p): p is TournamentPlayerRecord => Boolean(p));
   const otherBowlersInXI = eligibleBowlersInXI.filter((p) => !preferredBowlerSet.has(p.playerId));
 
-  const controlModeText = effectiveControlSettings.fullAutoMatch
-    ? `Full Auto Mode (${userTeam.code})`
-    : effectiveControlSettings.autoPlayingXI
-      ? `Auto Playing XI Suggested (${userTeam.code})`
-      : `Manual Control Active (${userTeam.code})`;
+  const controlModeText = isEditingOpponent
+    ? `Editing Opponent XI (${userTeam.code})`
+    : !isEditingUserSide
+      ? `Editing ${userTeam.code} XI`
+      : effectiveControlSettings.fullAutoMatch
+        ? `Full Auto Mode (${userTeam.code})`
+        : effectiveControlSettings.autoPlayingXI
+          ? `Auto Playing XI Suggested (${userTeam.code})`
+          : `Manual Control Active (${userTeam.code})`;
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:py-10 space-y-6">
@@ -546,13 +615,14 @@ export function PlayingXISelectionView({
             Fixtures
           </button>
 
-          {previousSelectionAvailable && (
+          {hasPreviousForEditedTeam && (
             <button
               type="button"
               disabled={busy}
               onClick={() => {
-                setStatusNotice('Loaded previous match Playing XI for review.');
-                void onReusePrevious();
+                setManualWkSelected(false);
+                setStatusNotice(`Loaded previous match Playing XI for ${userTeam.code}.`);
+                void onReusePrevious(userTeam.code);
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/10 px-3.5 py-2.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/20 disabled:opacity-50 cursor-pointer"
             >
@@ -565,8 +635,9 @@ export function PlayingXISelectionView({
             type="button"
             disabled={busy}
             onClick={() => {
-              setStatusNotice('Generated venue-tailored XI suggestion — review or edit freely.');
-              void onAutoSuggest();
+              setManualWkSelected(false);
+              setStatusNotice(`Generated venue-tailored XI suggestion for ${userTeam.code} — review or edit freely.`);
+              void onAutoSuggest(userTeam.code);
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3.5 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
           >
@@ -616,7 +687,14 @@ export function PlayingXISelectionView({
           <p className="text-[11px] text-slate-400">Wicketkeepers in XI</p>
           <p
             className={`mt-1 font-mono text-xl font-bold tabular-nums ${
-              validation.metrics.wicketkeepersInXI >= 1 ? 'text-emerald-400' : 'text-amber-400'
+              validation.metrics.wicketkeepersInXI >= 1 ||
+              (draft.wicketkeeperId &&
+                (() => {
+                  const p = squadMap.get(draft.wicketkeeperId);
+                  return Boolean(p && isEligibleWicketkeeper(p));
+                })())
+                ? 'text-emerald-400'
+                : 'text-amber-400'
             }`}
           >
             {validation.metrics.wicketkeepersInXI}
@@ -635,11 +713,15 @@ export function PlayingXISelectionView({
           </p>
         </div>
         <div className="p-4">
-          <p className="text-[11px] text-slate-400">Opponent ({oppTeam.code})</p>
+          <p className="text-[11px] text-slate-400">
+            {isEditingOpponent ? `Your Team (${oppTeam.code})` : `Opponent (${oppTeam.code})`}
+          </p>
           <p className="mt-1 text-xs font-semibold text-emerald-400">
-            {prep && (userIsHome ? prep.awaySelection.isConfirmed : prep.homeSelection.isConfirmed)
-              ? 'AI XI Locked & Ready'
-              : 'AI Preparing'}
+            {prep && (editingIsHome ? prep.awaySelection.isConfirmed : prep.homeSelection.isConfirmed)
+              ? isEditingOpponent
+                ? 'XI Confirmed & Ready'
+                : 'AI XI Locked & Ready'
+              : 'Preparing'}
           </p>
         </div>
       </section>
@@ -661,7 +743,9 @@ export function PlayingXISelectionView({
                   {userTeam.name} Complete Squad ({userTeam.squad.length} Players)
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Exact Mega Auction squad · Click players to add or remove from your Playing XI
+                  {isEditingOpponent
+                    ? `Editing opponent lineup · Click players to customize ${userTeam.code}'s Playing XI`
+                    : 'Exact Mega Auction squad · Click players to add or remove from your Playing XI'}
                 </p>
               </div>
               <span className="font-mono text-xs text-slate-300 tabular-nums">
@@ -900,21 +984,25 @@ export function PlayingXISelectionView({
                 <select
                   aria-label="Select Wicketkeeper"
                   value={draft.wicketkeeperId}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setManualWkSelected(Boolean(nextId));
                     setDraft((prev) => ({
                       ...prev,
-                      wicketkeeperId: e.target.value,
+                      wicketkeeperId: nextId,
                       isConfirmed: false
-                    }))
-                  }
+                    }));
+                  }}
                   className="w-full rounded-lg border border-white/15 bg-[#050811] px-2.5 py-2 text-white focus:border-amber-400 focus:outline-none"
                 >
                   <option value="">Select WK</option>
-                  {xiPlayers.map((p) => (
-                    <option key={p.playerId} value={p.playerId}>
-                      {p.name} {isSpecialistWicketkeeper(p) ? '(WK)' : ''}
-                    </option>
-                  ))}
+                  {xiPlayers
+                    .filter((p) => isEligibleWicketkeeper(p))
+                    .map((p) => (
+                      <option key={p.playerId} value={p.playerId}>
+                        {p.name} ({isSpecialistWicketkeeper(p) ? 'WK' : 'Batter'})
+                      </option>
+                    ))}
                 </select>
               </label>
             </div>
@@ -1192,8 +1280,8 @@ export function PlayingXISelectionView({
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  setStatusNotice('Playing XI draft saved to server.');
-                  void onSaveDraft(draft);
+                  setStatusNotice(`${userTeam.code} Playing XI draft saved to server.`);
+                  void onSaveDraft(draft, userTeam.code);
                 }}
                 className="flex-1 rounded-lg border border-white/15 bg-[#050811] px-4 py-3 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-50 cursor-pointer"
               >
@@ -1203,12 +1291,16 @@ export function PlayingXISelectionView({
               <button
                 type="button"
                 disabled={busy || !validation.valid}
-                onClick={() => void onConfirmSelection(draft)}
+                onClick={() => void onConfirmSelection(draft, userTeam.code)}
                 className="flex-[2] inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-5 py-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 disabled:opacity-45 cursor-pointer"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 <span>
-                  {busy ? 'Locking Playing XI...' : 'Confirm Playing XI & Proceed to Toss'}
+                  {busy
+                    ? 'Locking Playing XI...'
+                    : isEditingOpponent
+                      ? `Confirm ${userTeam.code} Playing XI & Proceed to Toss`
+                      : 'Confirm Playing XI & Proceed to Toss'}
                 </span>
               </button>
             </div>

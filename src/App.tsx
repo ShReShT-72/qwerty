@@ -15,7 +15,7 @@ import type {
   TossDecision,
   TournamentSetupConfig
 } from './shared/types.ts';
-import { ApiError, api } from './client/api.ts';
+import { ApiError, api, type CatalogSummary } from './client/api.ts';
 import {
   createNavigationPauseCoordinator,
   isAuctionPausablePhase
@@ -109,6 +109,7 @@ export default function App() {
   const [activeResults, setActiveResults] = useState<AuctionResultsReport | null>(null);
   const [activeSeason, setActiveSeason] = useState<SeasonSnapshot | null>(null);
   const [activeFixtureId, setActiveFixtureId] = useState<string | null>(null);
+  const [editingXITargetFranchise, setEditingXITargetFranchise] = useState<FranchiseCode | null>(null);
   const [matchControlFixtureId, setMatchControlFixtureId] = useState<string | null>(null);
   const [previousSelectionAvailable, setPreviousSelectionAvailable] = useState(false);
   const [fixtureFranchiseFilter, setFixtureFranchiseFilter] = useState<FranchiseCode | 'ALL'>('ALL');
@@ -124,6 +125,7 @@ export default function App() {
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [simNotice, setSimNotice] = useState<{ fixtureId: string; summary: string } | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [catalogSummary, setCatalogSummary] = useState<CatalogSummary | null>(null);
 
   // Portable Save File, Restore & New Game Management state
   const [savingPortable, setSavingPortable] = useState(false);
@@ -179,6 +181,34 @@ export default function App() {
     } finally {
       setLoadingSaves(false);
     }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchWithTransientRetry(() => api.getCatalog('MEGA_AUCTION'), 2)
+      .then((res) => {
+        if (!active) return;
+        if (res.catalogSummary) {
+          setCatalogSummary(res.catalogSummary);
+        } else {
+          const setCount = new Set(res.players.map((p) => p.eligibility.auctionSet)).size;
+          setCatalogSummary({
+            totalPlayers: res.players.length,
+            totalSets: setCount,
+            presetCounts: {
+              FULL: res.players.length,
+              STARTERS: res.players.length,
+              COMPACT: res.players.length
+            }
+          });
+        }
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Restore exact active auction / season / route across browser refreshes
@@ -518,6 +548,7 @@ export default function App() {
       setRecoverySeasonId(null);
       setActiveSeason(res.season);
       setActiveFixtureId(null);
+      setEditingXITargetFranchise(null);
       setPreviousSelectionAvailable(false);
       // Also attach source auction if present on disk
       try {
@@ -573,6 +604,7 @@ export default function App() {
       if (activeSeason?.id === id) {
         setActiveSeason(null);
         setActiveFixtureId(null);
+        setEditingXITargetFranchise(null);
         setMatchControlFixtureId(null);
         setPreviousSelectionAvailable(false);
         if (
@@ -674,6 +706,7 @@ export default function App() {
   };
 
   const openFixturesView = (franchise: FranchiseCode | 'ALL' = 'ALL') => {
+    setEditingXITargetFranchise(null);
     setFixtureFranchiseFilter(franchise);
     setRoute('FIXTURES');
   };
@@ -683,6 +716,7 @@ export default function App() {
   const handlePlayMatchRequest = (fixtureId: string) => {
     if (!activeSeason) return;
     setGlobalError(null);
+    setEditingXITargetFranchise(null);
     const fixture = activeSeason.fixtures.find((f) => f.id === fixtureId);
     if (!fixture) return;
 
@@ -698,6 +732,7 @@ export default function App() {
   const handleOpenLiveMatch = (fixtureId: string) => {
     if (!activeSeason) return;
     setGlobalError(null);
+    setEditingXITargetFranchise(null);
     const fixture = activeSeason.fixtures.find((f) => f.id === fixtureId);
     if (!fixture) return;
     if (fixture.matchState) {
@@ -724,6 +759,7 @@ export default function App() {
       });
       setActiveSeason(res.season);
       setActiveFixtureId(res.fixture.id);
+      setEditingXITargetFranchise(null);
       setPreviousSelectionAvailable(res.previousSelectionAvailable);
       setMatchControlFixtureId(null);
 
@@ -861,6 +897,7 @@ export default function App() {
       setActiveSeason(res.season);
       if (activeFixtureId === fixtureId) {
         setActiveFixtureId(null);
+        setEditingXITargetFranchise(null);
         if (
           route === 'LIVE_MATCH' ||
           route === 'MATCH_PREP' ||
@@ -914,18 +951,22 @@ export default function App() {
 
   const handleSaveMatchSelection = async (
     selection: TeamMatchSelection,
-    confirm: boolean
+    confirm: boolean,
+    franchiseCode?: FranchiseCode
   ) => {
     if (!activeSeason || !activeFixtureId) return;
     setBusySeason(true);
     setGlobalError(null);
+    const targetCode = franchiseCode ?? editingXITargetFranchise ?? selection.franchiseCode;
     try {
       const res = await api.saveMatchSelection(activeSeason.id, activeFixtureId, {
+        franchiseCode: targetCode,
         selection,
         confirm
       });
       setActiveSeason(res.season);
       if (confirm && res.fixture.preparation?.stage === 'TOSS') {
+        setEditingXITargetFranchise(null);
         setRoute('MATCH_TOSS');
       }
     } catch (err) {
@@ -935,12 +976,14 @@ export default function App() {
     }
   };
 
-  const handleReusePreviousSelection = async () => {
+  const handleReusePreviousSelection = async (franchiseCode?: FranchiseCode) => {
     if (!activeSeason || !activeFixtureId) return;
     setBusySeason(true);
     setGlobalError(null);
+    const targetCode = franchiseCode ?? editingXITargetFranchise ?? undefined;
     try {
       const res = await api.saveMatchSelection(activeSeason.id, activeFixtureId, {
+        franchiseCode: targetCode,
         copyFromPrevious: true
       });
       setActiveSeason(res.season);
@@ -951,12 +994,14 @@ export default function App() {
     }
   };
 
-  const handleAutoSuggestSelection = async () => {
+  const handleAutoSuggestSelection = async (franchiseCode?: FranchiseCode) => {
     if (!activeSeason || !activeFixtureId) return;
     setBusySeason(true);
     setGlobalError(null);
+    const targetCode = franchiseCode ?? editingXITargetFranchise ?? undefined;
     try {
       const res = await api.saveMatchSelection(activeSeason.id, activeFixtureId, {
+        franchiseCode: targetCode,
         autoSuggest: true
       });
       setActiveSeason(res.season);
@@ -967,13 +1012,18 @@ export default function App() {
     }
   };
 
-  const handleEditPlayingXI = async () => {
+  const handleEditPlayingXI = async (targetFranchiseCode?: FranchiseCode) => {
     if (!activeSeason || !activeFixtureId) return;
     setBusySeason(true);
     setGlobalError(null);
     try {
-      const res = await api.reopenMatchSelection(activeSeason.id, activeFixtureId);
+      const res = await api.reopenMatchSelection(
+        activeSeason.id,
+        activeFixtureId,
+        targetFranchiseCode
+      );
       setActiveSeason(res.season);
+      setEditingXITargetFranchise(targetFranchiseCode ?? null);
       setRoute('MATCH_PREP');
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Failed to reopen Playing XI.');
@@ -1481,6 +1531,7 @@ export default function App() {
             savedAuctions={savedAuctions}
             savedSeasons={savedSeasons}
             loadingSaves={loadingSaves}
+            catalogSummary={catalogSummary}
             onStartNew={() => setRoute('SETUP')}
             onOpenNewGameModal={() => setShowNewGameModal(true)}
             onOpenRestoreModal={() => setShowRestoreModal(true)}
@@ -1506,7 +1557,11 @@ export default function App() {
         )}
 
         {route === 'SETUP' && (
-          <SetupView onStartAuction={handleStartAuction} isSubmitting={creating} />
+          <SetupView
+            onStartAuction={handleStartAuction}
+            isSubmitting={creating}
+            catalogSummary={catalogSummary}
+          />
         )}
 
         {route === 'AUCTION' && activeAuction && (
@@ -1664,12 +1719,13 @@ export default function App() {
           <PlayingXISelectionView
             season={activeSeason}
             fixture={activeFixture}
+            editingFranchiseCode={editingXITargetFranchise}
             previousSelectionAvailable={previousSelectionAvailable}
             busy={busySeason}
-            onSaveDraft={(sel) => handleSaveMatchSelection(sel, false)}
-            onConfirmSelection={(sel) => handleSaveMatchSelection(sel, true)}
-            onReusePrevious={handleReusePreviousSelection}
-            onAutoSuggest={handleAutoSuggestSelection}
+            onSaveDraft={(sel, code) => handleSaveMatchSelection(sel, false, code)}
+            onConfirmSelection={(sel, code) => handleSaveMatchSelection(sel, true, code)}
+            onReusePrevious={(code) => handleReusePreviousSelection(code)}
+            onAutoSuggest={(code) => handleAutoSuggestSelection(code)}
             onBackToCalendar={() => openFixturesView('ALL')}
             onProceedToToss={() => setRoute('MATCH_TOSS')}
             onSaveGame={() => handleSavePortableGame({ seasonId: activeSeason.id })}
@@ -1795,6 +1851,7 @@ export default function App() {
         {route === 'SETTINGS' && (
           <SettingsView
             season={activeSeason}
+            catalogSummary={catalogSummary}
             onUpdateControlSettings={handleUpdateControlSettings}
             onOpenPlayerPool={() => setRoute('PLAYERS')}
             onOpenVenues={() => setRoute('VENUES')}

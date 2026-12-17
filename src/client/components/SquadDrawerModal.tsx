@@ -3,6 +3,10 @@ import { useState } from 'react';
 import type { AuctionState, FranchiseCode } from '../../shared/types.ts';
 import { FRANCHISES, FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { formatLakhs } from '../../engine/rules.ts';
+import {
+  getSquadCompositionRequirements,
+  getSquadRoleCounts
+} from '../../engine/squadOptimizer.ts';
 
 interface SquadDrawerModalProps {
   state: AuctionState;
@@ -22,6 +26,8 @@ export function SquadDrawerModal({
   const franchise = state.franchises[selectedCode];
   const info = FRANCHISE_BY_CODE[selectedCode];
   const analysis = franchise.analysis;
+  const roleCounts = getSquadRoleCounts(franchise.squad);
+  const reqs = getSquadCompositionRequirements(selectedCode, state.config);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
@@ -108,32 +114,44 @@ export function SquadDrawerModal({
               <h3 className="text-xs font-semibold text-white">Role Coverage</h3>
               <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
                 <div className="flex justify-between text-slate-300">
+                  <span>Wicketkeepers</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {roleCounts.wicketkeepers}/{reqs.targetWicketkeepers}
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-300">
+                  <span>Batters</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {roleCounts.batters}/{reqs.minBatters}+
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-300">
+                  <span>All-rounders</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {roleCounts.allRounders}/{reqs.minAllRounders}+
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-300">
+                  <span>Pace Bowlers</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {roleCounts.purePaceBowlers}/{reqs.minPaceBowlers}+
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-300">
+                  <span>Spin Bowlers</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {roleCounts.pureSpinBowlers}/{reqs.minSpinBowlers}+
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-300">
                   <span>Openers</span>
                   <span className="font-mono text-white tabular-nums">{analysis.openers}</span>
                 </div>
                 <div className="flex justify-between text-slate-300">
-                  <span>Middle Order</span>
-                  <span className="font-mono text-white tabular-nums">{analysis.middleOrder}</span>
-                </div>
-                <div className="flex justify-between text-slate-300">
-                  <span>Finishers</span>
-                  <span className="font-mono text-white tabular-nums">{analysis.finishers}</span>
-                </div>
-                <div className="flex justify-between text-slate-300">
-                  <span>Wicketkeepers</span>
-                  <span className="font-mono text-white tabular-nums">{analysis.wicketkeepers}</span>
-                </div>
-                <div className="flex justify-between text-slate-300">
-                  <span>Pace Bowlers</span>
-                  <span className="font-mono text-white tabular-nums">{analysis.paceBowlers}</span>
-                </div>
-                <div className="flex justify-between text-slate-300">
-                  <span>Spin Bowlers</span>
-                  <span className="font-mono text-white tabular-nums">{analysis.spinBowlers}</span>
-                </div>
-                <div className="flex justify-between text-slate-300">
-                  <span>All-rounders</span>
-                  <span className="font-mono text-white tabular-nums">{analysis.allRounders}</span>
+                  <span>Mid / Finishers</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {analysis.middleOrder} / {analysis.finishers}
+                  </span>
                 </div>
                 <div className="flex justify-between text-slate-300">
                   <span>Death Bowlers</span>

@@ -12,12 +12,19 @@ import type {
   SeasonSnapshot,
   TournamentFixture
 } from '../src/shared/types.ts';
+import {
+  PLAYER_BY_ID,
+  PLAYER_PROFILES,
+  getHistoricalCatalogCandidates,
+  normalizePlayerName
+} from '../src/data/players.ts';
 import { getDefaultAuctionConfig, getNextBidAmountLakhs } from '../src/engine/rules.ts';
 import { computeStandingsTable, computeTournamentLeaders } from '../src/engine/tournamentStatsEngine.ts';
 import {
   PORTABLE_CATALOG_VERSION,
   PORTABLE_SAVE_FORMAT,
   PORTABLE_SAVE_SCHEMA_VERSION,
+  PRESERVED_HISTORICAL_PLAYER_PREFIX,
   computePortableSaveChecksum,
   generatePortableSaveFilename
 } from '../src/server/portableSave.ts';
@@ -1109,25 +1116,34 @@ async function main(): Promise<void> {
       // Client helper checks: triggerPortableSaveFileDownload + route mapper + dirty fingerprint
       let clickedHref = '';
       let clickedDownload = '';
-      (globalThis as any).URL = {
-        ...URL,
-        createObjectURL: () => 'blob:mock-ipl-save',
-        revokeObjectURL: () => {}
-      };
-      (globalThis as any).document = {
-        createElement: () => ({
-          href: '',
-          download: '',
-          style: {},
-          click() {
-            clickedHref = this.href;
-            clickedDownload = this.download;
-          },
-          remove() {}
-        }),
-        body: { appendChild() {}, removeChild() {} }
-      };
-      const downloadOk = triggerPortableSaveFileDownload('test_game.iplgame.json', downloadedObj);
+      const prevURL = globalThis.URL;
+      const prevDocument = (globalThis as any).document;
+      let downloadOk = false;
+      try {
+        (globalThis as any).URL = {
+          ...prevURL,
+          createObjectURL: () => 'blob:mock-ipl-save',
+          revokeObjectURL: () => {}
+        };
+        (globalThis as any).document = {
+          createElement: () => ({
+            href: '',
+            download: '',
+            style: {},
+            click() {
+              clickedHref = this.href;
+              clickedDownload = this.download;
+            },
+            remove() {}
+          }),
+          body: { appendChild() {}, removeChild() {} }
+        };
+        downloadOk = triggerPortableSaveFileDownload('test_game.iplgame.json', downloadedObj);
+      } finally {
+        (globalThis as any).URL = prevURL;
+        if (prevDocument === undefined) delete (globalThis as any).document;
+        else (globalThis as any).document = prevDocument;
+      }
       assert.strictEqual(downloadOk, true);
       assert.strictEqual(clickedHref, 'blob:mock-ipl-save');
       assert.strictEqual(clickedDownload, 'test_game.iplgame.json');
@@ -1139,12 +1155,664 @@ async function main(): Promise<void> {
       assert.notStrictEqual(fp1, fp2);
 
       console.log('   [OK] Scenario 25 passed.');
+
+      // -----------------------------------------------------------------------
+      // SCENARIO 26: OLDER 519p-48s / SHIFTED cat_### CATALOGUE COMPATIBILITY
+      // -----------------------------------------------------------------------
+      console.log('\n[26] Testing 519p-48s shifted cat_### migration, removed player handling & ambiguity rejection...');
+
+      const old519Cand = getHistoricalCatalogCandidates().find(
+        (c) =>
+          c.totalPlayers === 519 &&
+          c.totalSets === 48 &&
+          c.idByNormName.has('rishad hossain') &&
+          c.idByNormName.has('kuldeep yadav') &&
+          c.idByNormName.has('mitchell marsh') &&
+          c.idByNormName.has('liam livingstone') &&
+          c.setOrder.length === 48
+      );
+      assert.ok(old519Cand, 'Expected historical 519p-48s candidate with Rishad Hossain, Kuldeep Yadav, Mitchell Marsh, and Liam Livingstone');
+      const rishadOldId = old519Cand.idByNormName.get('rishad hossain')!;
+      assert.ok(rishadOldId.startsWith('cat_'));
+
+      // Reverse map current ID -> old 519p-48s ID to construct an authentic historical 519p-48s save
+      const toOld519Id = (currentId: string): string => {
+        if (currentId === 'cur_rishad_synth') return rishadOldId;
+        const curProfile = PLAYER_BY_ID[currentId];
+        if (!curProfile) return currentId;
+        return old519Cand.idByNormName.get(normalizePlayerName(curProfile.name)) ?? currentId;
+      };
+
+      // Pick a base completed-match save with live/completed innings, preparation, Impact Player & derivedStats
+      const baseFor519 = structuredClone(save9.save);
+      // Ensure at least one player in fixtures[0] is a shifted cat_### player (and place Rishad Hossain on CSK squad + XI + Impact sub + batting card)
+      const cskSquad = baseFor519.season!.franchises.CSK.squad;
+      const miSquad = baseFor519.season!.franchises.MI.squad;
+      const fx0 = baseFor519.season!.fixtures[0];
+      assert.ok(cskSquad.length >= 12 && miSquad.length >= 12);
+
+      // Inject a synthetic Rishad Hossain into CSK squad/XI (simulating a saved 519p-48s game where Rishad was drafted)
+      const replacedIdx = cskSquad.findIndex(
+        (p) =>
+          p.playerId !== fx0.preparation?.homeSelection.captainId &&
+          p.playerId !== fx0.preparation?.homeSelection.viceCaptainId &&
+          p.playerId !== fx0.preparation?.homeSelection.wicketkeeperId
+      );
+      const evictedId = cskSquad[replacedIdx].playerId;
+      const evictedPrice = cskSquad[replacedIdx].purchasePriceLakhs;
+      const rishadRecord = {
+        ...structuredClone(cskSquad[replacedIdx]),
+        playerId: rishadOldId,
+        name: 'Rishad Hossain',
+        nationality: 'Overseas',
+        isOverseas: true,
+        role: 'Spin Bowler' as const,
+        purchasePriceLakhs: evictedPrice
+      };
+
+      // Build helper to transform an entire current save payload back into authentic 519p-48s IDs
+      const mapSaveBackTo519 = (target: PortableGameSaveFile, includeRishadOwned: boolean) => {
+        const remapBack = (id: string): string => {
+          if (includeRishadOwned && id === evictedId) return rishadOldId;
+          return toOld519Id(id);
+        };
+
+        target.metadata.catalogVersion = 'ipl-pool-v2-519p-48s';
+        target.playerCatalog = {
+          catalogVersion: 'ipl-pool-v2-519p-48s',
+          totalPlayers: 519,
+          totalSets: 48,
+          setOrder: [...old519Cand.setOrder],
+          playerIds: [...old519Cand.playerIds]
+        };
+
+        if (target.auction) {
+          target.auction.queuePlayerIds = [...old519Cand.playerIds];
+          for (const sold of target.auction.soldPlayers) {
+            if (includeRishadOwned && sold.player.id === evictedId) {
+              sold.player.id = rishadOldId;
+              sold.player.name = 'Rishad Hossain';
+            } else {
+              sold.player.id = remapBack(sold.player.id);
+            }
+          }
+          for (const team of Object.values(target.auction.franchises)) {
+            for (const p of team.squad) {
+              if (includeRishadOwned && p.playerId === evictedId) {
+                p.playerId = rishadOldId;
+                p.name = 'Rishad Hossain';
+              } else {
+                p.playerId = remapBack(p.playerId);
+              }
+            }
+          }
+          target.auction.unsoldPlayerIds = target.auction.unsoldPlayerIds
+            .filter((id) => !includeRishadOwned || id !== rishadOldId)
+            .map(remapBack);
+          if (!includeRishadOwned && !target.auction.unsoldPlayerIds.includes(rishadOldId)) {
+            target.auction.unsoldPlayerIds.push(rishadOldId);
+          }
+          for (const feed of target.auction.activityFeed) {
+            if (feed.playerId !== 'system' && feed.playerId !== 'auction-system') {
+              feed.playerId = remapBack(feed.playerId);
+              if (includeRishadOwned && feed.playerId === rishadOldId) feed.playerName = 'Rishad Hossain';
+            }
+          }
+        }
+
+        if (target.season) {
+          for (const [code, team] of Object.entries(target.season.franchises)) {
+            if (includeRishadOwned && code === 'CSK') {
+              team.squad[replacedIdx] = structuredClone(rishadRecord);
+            }
+            for (let idx = 0; idx < team.squad.length; idx++) {
+              if (includeRishadOwned && code === 'CSK' && idx === replacedIdx) continue;
+              team.squad[idx].playerId = remapBack(team.squad[idx].playerId);
+            }
+          }
+          target.season.unsoldPoolIds = target.season.unsoldPoolIds.map(remapBack);
+          if (!includeRishadOwned && !target.season.unsoldPoolIds.includes(rishadOldId)) {
+            target.season.unsoldPoolIds.push(rishadOldId);
+          }
+
+          for (const fx of target.season.fixtures) {
+            if (fx.result?.playerOfTheMatchId) {
+              if (includeRishadOwned && fx.result.playerOfTheMatchId === evictedId) {
+                fx.result.playerOfTheMatchId = rishadOldId;
+                fx.result.playerOfTheMatchName = 'Rishad Hossain';
+              } else {
+                fx.result.playerOfTheMatchId = remapBack(fx.result.playerOfTheMatchId);
+              }
+            }
+            if (fx.preparation) {
+              for (const sel of [fx.preparation.homeSelection, fx.preparation.awaySelection]) {
+                sel.playingXIIds = sel.playingXIIds.map(remapBack);
+                sel.captainId = remapBack(sel.captainId);
+                sel.viceCaptainId = remapBack(sel.viceCaptainId);
+                sel.wicketkeeperId = remapBack(sel.wicketkeeperId);
+                sel.battingOrderIds = sel.battingOrderIds.map(remapBack);
+                sel.preferredBowlerIds = sel.preferredBowlerIds.map(remapBack);
+                sel.substituteBenchIds = sel.substituteBenchIds.map(remapBack);
+                sel.impactPlayerCandidateIds = sel.impactPlayerCandidateIds.map(remapBack);
+                if (sel.primaryImpactPlayerId) {
+                  sel.primaryImpactPlayerId = remapBack(sel.primaryImpactPlayerId);
+                }
+              }
+            }
+            if (fx.matchState) {
+              const ms = fx.matchState;
+              if (ms.result?.playerOfTheMatchId) {
+                if (includeRishadOwned && ms.result.playerOfTheMatchId === evictedId) {
+                  ms.result.playerOfTheMatchId = rishadOldId;
+                  ms.result.playerOfTheMatchName = 'Rishad Hossain';
+                } else {
+                  ms.result.playerOfTheMatchId = remapBack(ms.result.playerOfTheMatchId);
+                }
+              }
+              for (const sub of [ms.impactSubUsed.home, ms.impactSubUsed.away]) {
+                if (!sub) continue;
+                sub.subInPlayerId = remapBack(sub.subInPlayerId);
+                if (includeRishadOwned && sub.subInPlayerId === rishadOldId) sub.subInPlayerName = 'Rishad Hossain';
+                sub.replacedPlayerId = remapBack(sub.replacedPlayerId);
+                if (includeRishadOwned && sub.replacedPlayerId === rishadOldId) sub.replacedPlayerName = 'Rishad Hossain';
+              }
+              for (const inn of ms.innings) {
+                if (!inn) continue;
+                inn.activeXIIds = inn.activeXIIds.map(remapBack);
+                inn.battingOrderIds = inn.battingOrderIds.map(remapBack);
+                if (inn.strikerId) inn.strikerId = remapBack(inn.strikerId);
+                if (inn.nonStrikerId) inn.nonStrikerId = remapBack(inn.nonStrikerId);
+                if (inn.currentBowlerId) inn.currentBowlerId = remapBack(inn.currentBowlerId);
+                if (inn.lastOverBowlerId) inn.lastOverBowlerId = remapBack(inn.lastOverBowlerId);
+                for (const b of inn.battingCard) {
+                  b.playerId = remapBack(b.playerId);
+                  if (includeRishadOwned && b.playerId === rishadOldId) b.name = 'Rishad Hossain';
+                  if (b.bowlerId) b.bowlerId = remapBack(b.bowlerId);
+                  if (b.fielderId) b.fielderId = remapBack(b.fielderId);
+                }
+                for (const bw of inn.bowlingCard) {
+                  bw.playerId = remapBack(bw.playerId);
+                  if (includeRishadOwned && bw.playerId === rishadOldId) bw.name = 'Rishad Hossain';
+                }
+                for (const f of inn.fallOfWickets) {
+                  f.batterId = remapBack(f.batterId);
+                  if (includeRishadOwned && f.batterId === rishadOldId) f.batterName = 'Rishad Hossain';
+                }
+                for (const ev of inn.deliveries) {
+                  ev.strikerId = remapBack(ev.strikerId);
+                  if (includeRishadOwned && ev.strikerId === rishadOldId) ev.strikerName = 'Rishad Hossain';
+                  ev.nonStrikerId = remapBack(ev.nonStrikerId);
+                  ev.bowlerId = remapBack(ev.bowlerId);
+                  if (includeRishadOwned && ev.bowlerId === rishadOldId) ev.bowlerName = 'Rishad Hossain';
+                  if (ev.dismissedPlayerId) ev.dismissedPlayerId = remapBack(ev.dismissedPlayerId);
+                  if (ev.fielderId) ev.fielderId = remapBack(ev.fielderId);
+                }
+                for (const ev of inn.currentOverEvents) {
+                  ev.strikerId = remapBack(ev.strikerId);
+                  if (includeRishadOwned && ev.strikerId === rishadOldId) ev.strikerName = 'Rishad Hossain';
+                  ev.nonStrikerId = remapBack(ev.nonStrikerId);
+                  ev.bowlerId = remapBack(ev.bowlerId);
+                  if (includeRishadOwned && ev.bowlerId === rishadOldId) ev.bowlerName = 'Rishad Hossain';
+                  if (ev.dismissedPlayerId) ev.dismissedPlayerId = remapBack(ev.dismissedPlayerId);
+                  if (ev.fielderId) ev.fielderId = remapBack(ev.fielderId);
+                }
+              }
+            }
+          }
+        }
+        if (target.derivedStats) {
+          for (const bucket of [
+            target.derivedStats.orangeCap,
+            target.derivedStats.purpleCap,
+            target.derivedStats.mostSixes,
+            target.derivedStats.mvpLeaders
+          ]) {
+            for (const row of bucket) {
+              row.playerId = remapBack(row.playerId);
+              if (includeRishadOwned && row.playerId === rishadOldId) row.playerName = 'Rishad Hossain';
+            }
+          }
+        }
+        target.metadata.checksumSha256 = computePortableSaveChecksum(target);
+      };
+
+      // 26a: Historical 519p-48s save with Rishad Hossain unbought (pruned from unsoldPoolIds) & shifted cat_### remapped accurately
+      const old519UnboughtSave = structuredClone(baseFor519);
+      mapSaveBackTo519(old519UnboughtSave, false);
+      const old519UnboughtOriginalCopy = structuredClone(old519UnboughtSave);
+      const r26a = await previewAndRestoreSave(srvAfterWipe.baseUrl, old519UnboughtSave, 'NEW_GAME');
+      assert.deepStrictEqual(old519UnboughtSave, old519UnboughtOriginalCopy, 'Original 519p-48s save must remain unmutated');
+      assert.ok(r26a.preview.migrationNotes.length > 0, 'Migration notes must report shifted catalog ID migration');
+      for (const team of Object.values(r26a.restore.season!.franchises)) {
+        for (const p of team.squad) {
+          assert.ok(p.playerId in PLAYER_BY_ID, `Expected ${p.name} (${p.playerId}) in current catalog`);
+          assert.strictEqual(
+            normalizePlayerName(PLAYER_BY_ID[p.playerId].name),
+            normalizePlayerName(p.name),
+            `Shifted ID ${p.playerId} must point to true player ${p.name}, not ${PLAYER_BY_ID[p.playerId].name}`
+          );
+        }
+      }
+      assert.strictEqual(
+        r26a.restore.season!.unsoldPoolIds.length,
+        old519UnboughtSave.season!.unsoldPoolIds.length - 1,
+        'Removed unbought player must be pruned from unsoldPoolIds (length - 1)'
+      );
+      assert.deepStrictEqual(
+        r26a.restore.season!.unsoldPoolIds.map((id) => PLAYER_BY_ID[id]?.name),
+        baseFor519.season!.unsoldPoolIds.map((id) => PLAYER_BY_ID[id]?.name),
+        'Unsold pool must preserve every remaining player identity and prune removed Rishad Hossain without substitution'
+      );
+      assert.ok(
+        !r26a.restore.season!.unsoldPoolIds.some(
+          (id) => id.startsWith(PRESERVED_HISTORICAL_PLAYER_PREFIX) || PLAYER_BY_ID[id]?.name === 'Rishad Hossain'
+        ),
+        'Removed unbought player must not stay or be substituted in unsoldPoolIds'
+      );
+
+      // 26b: Historical 519p-48s save where Rishad Hossain IS owned in CSK squad -> preserved cleanly under hist_rishad_hossain without colliding with cat_294!
+      const old519OwnedRishadSave = structuredClone(baseFor519);
+      mapSaveBackTo519(old519OwnedRishadSave, true);
+      const r26b = await previewAndRestoreSave(srvAfterWipe.baseUrl, old519OwnedRishadSave, 'NEW_GAME');
+      const restoredRishad = r26b.restore.season!.franchises.CSK.squad.find(
+        (p) => normalizePlayerName(p.name) === 'rishad hossain'
+      );
+      assert.ok(restoredRishad, 'Owned removed historical player Rishad Hossain must be preserved in CSK squad');
+      assert.ok(
+        restoredRishad.playerId.startsWith(PRESERVED_HISTORICAL_PLAYER_PREFIX),
+        `Preserved removed player must use ${PRESERVED_HISTORICAL_PLAYER_PREFIX} ID to avoid colliding with cat_294 (${restoredRishad.playerId})`
+      );
+      assert.strictEqual(restoredRishad.purchasePriceLakhs, evictedPrice);
+      // Confirm restored game containing hist_rishad_hossain can also be re-exported and restored cleanly again
+      const reExportedWithHist = await exportPortableSave(srvAfterWipe.baseUrl, {
+        seasonId: r26b.restore.season!.id,
+        activeRouteHint: 'STANDINGS'
+      });
+      const r26bReRestored = await previewAndRestoreSave(srvAfterWipe.baseUrl, reExportedWithHist.save, 'NEW_GAME');
+      assert.ok(
+        r26bReRestored.restore.season!.franchises.CSK.squad.some(
+          (p) => p.playerId === restoredRishad.playerId && p.name === 'Rishad Hossain'
+        )
+      );
+
+      // 26c: Schema v1 shifted save (without playerCatalog) restores accurately to true player identities
+      const v1ShiftedSave = structuredClone(old519UnboughtSave) as any;
+      v1ShiftedSave.metadata.schemaVersion = 1;
+      delete v1ShiftedSave.playerCatalog;
+      delete v1ShiftedSave.derivedStats;
+      v1ShiftedSave.metadata.checksumSha256 = computePortableSaveChecksum({
+        metadata: v1ShiftedSave.metadata,
+        playerCatalog: {
+          catalogVersion: PORTABLE_CATALOG_VERSION,
+          totalPlayers: PLAYER_PROFILES.length,
+          totalSets: 46,
+          setOrder: save1.save.playerCatalog.setOrder,
+          playerIds: save1.save.playerCatalog.playerIds
+        },
+        auction: v1ShiftedSave.auction,
+        season: v1ShiftedSave.season,
+        derivedStats: null
+      });
+      const r26c = await previewAndRestoreSave(srvAfterWipe.baseUrl, v1ShiftedSave, 'NEW_GAME');
+      assert.strictEqual(r26c.preview.migratedFromVersion, 1);
+      for (const team of Object.values(r26c.restore.season!.franchises)) {
+        for (const p of team.squad) {
+          assert.strictEqual(
+            normalizePlayerName(PLAYER_BY_ID[p.playerId].name),
+            normalizePlayerName(p.name)
+          );
+        }
+      }
+
+      // 26d: Unverifiable / ambiguous shifted bare cat_### ID in unrecognized catalog MUST be rejected cleanly
+      const ambiguousCatSave = structuredClone(save1.save);
+      ambiguousCatSave.metadata.catalogVersion = 'ipl-pool-v2-synthetic-999p-49s';
+      ambiguousCatSave.playerCatalog = {
+        catalogVersion: 'ipl-pool-v2-synthetic-999p-49s',
+        totalPlayers: ambiguousCatSave.playerCatalog.playerIds.length,
+        totalSets: ambiguousCatSave.playerCatalog.setOrder.length + 1,
+        setOrder: [...ambiguousCatSave.playerCatalog.setOrder, 'Custom Set X'],
+        playerIds: [...ambiguousCatSave.playerCatalog.playerIds]
+      };
+      // Ensure queuePlayerIds contains a bare positional cat_### ID that has NO embedded name in the save
+      const bareCatId = ambiguousCatSave.auction!.queuePlayerIds.find(
+        (id) =>
+          id.startsWith('cat_') &&
+          id !== ambiguousCatSave.auction!.currentPlayer?.id &&
+          !ambiguousCatSave.auction!.soldPlayers.some((s) => s.player.id === id)
+      );
+      assert.ok(bareCatId);
+      ambiguousCatSave.metadata.checksumSha256 = computePortableSaveChecksum(ambiguousCatSave);
+      const countBeforeAmbig = (await reqJson<{ seasons: any[] }>(srvAfterWipe.baseUrl, '/api/seasons')).json.seasons.length;
+      const ambigRes = await reqJson(srvAfterWipe.baseUrl, '/api/portable-saves/restore', {
+        method: 'POST',
+        body: JSON.stringify({ save: ambiguousCatSave, mode: 'NEW_GAME' })
+      });
+      assert.strictEqual(ambigRes.status, 400);
+      assert.match(String(ambigRes.json.error), /unrecognized|cannot safely restore|ambiguous|incompatible/i);
+      const countAfterAmbig = (await reqJson<{ seasons: any[] }>(srvAfterWipe.baseUrl, '/api/seasons')).json.seasons.length;
+      assert.strictEqual(countAfterAmbig, countBeforeAmbig, 'Rejected ambiguous restore must not modify existing games');
+
+      // 26e: Current 516p-46s save restores cleanly alongside migrated older saves
+      const current516Restore = await previewAndRestoreSave(srvAfterWipe.baseUrl, finalCompletedSave.save, 'NEW_GAME');
+      assert.strictEqual(current516Restore.preview.migrationNotes.length, 0);
+      assert.strictEqual(current516Restore.restore.season?.fixtures.length, 94);
+
+      // 26f: Historical 518p-46s save (with Mitchell Marsh & Liam Livingstone unbought & shifted cat_###) restores cleanly
+      const old518Cand = getHistoricalCatalogCandidates().find(
+        (c) =>
+          c.totalPlayers === 518 &&
+          c.totalSets === 46 &&
+          c.idByNormName.has('mitchell marsh') &&
+          c.idByNormName.has('liam livingstone') &&
+          c.idByNormName.has('kuldeep yadav')
+      );
+      assert.ok(old518Cand, 'Expected historical 518p-46s candidate containing Mitchell Marsh and Liam Livingstone');
+      const marshOldId = old518Cand.idByNormName.get('mitchell marsh')!;
+      const livingstone518Id = old518Cand.idByNormName.get('liam livingstone')!;
+      const old518Save = structuredClone(save9.save);
+      const toOld518Id = (currentId: string): string => {
+        const curProfile = PLAYER_BY_ID[currentId];
+        if (!curProfile) return currentId;
+        return old518Cand.idByNormName.get(normalizePlayerName(curProfile.name)) ?? currentId;
+      };
+      old518Save.metadata.catalogVersion = 'ipl-pool-v2-518p-46s';
+      old518Save.playerCatalog = {
+        catalogVersion: 'ipl-pool-v2-518p-46s',
+        totalPlayers: 518,
+        totalSets: 46,
+        setOrder: [...old518Cand.setOrder],
+        playerIds: [...old518Cand.playerIds]
+      };
+      if (old518Save.auction) {
+        old518Save.auction.queuePlayerIds = [...old518Cand.playerIds];
+        if (old518Save.auction.currentPlayer) {
+          old518Save.auction.currentPlayer.id = toOld518Id(old518Save.auction.currentPlayer.id);
+        }
+        for (const sold of old518Save.auction.soldPlayers) {
+          sold.player.id = toOld518Id(sold.player.id);
+        }
+        for (const team of Object.values(old518Save.auction.franchises)) {
+          for (const p of team.squad) {
+            p.playerId = toOld518Id(p.playerId);
+          }
+        }
+        old518Save.auction.unsoldPlayerIds = [
+          ...old518Save.auction.unsoldPlayerIds.map(toOld518Id),
+          marshOldId,
+          livingstone518Id
+        ];
+        for (const feed of old518Save.auction.activityFeed) {
+          if (feed.playerId !== 'system' && feed.playerId !== 'auction-system') {
+            feed.playerId = toOld518Id(feed.playerId);
+          }
+        }
+      }
+      if (old518Save.season) {
+        for (const team of Object.values(old518Save.season.franchises)) {
+          for (const p of team.squad) {
+            p.playerId = toOld518Id(p.playerId);
+          }
+        }
+        old518Save.season.unsoldPoolIds = [
+          ...old518Save.season.unsoldPoolIds.map(toOld518Id),
+          marshOldId,
+          livingstone518Id
+        ];
+        for (const fx of old518Save.season.fixtures) {
+          if (fx.result?.playerOfTheMatchId) {
+            fx.result.playerOfTheMatchId = toOld518Id(fx.result.playerOfTheMatchId);
+          }
+          if (fx.preparation) {
+            for (const sel of [fx.preparation.homeSelection, fx.preparation.awaySelection]) {
+              sel.playingXIIds = sel.playingXIIds.map(toOld518Id);
+              sel.captainId = toOld518Id(sel.captainId);
+              sel.viceCaptainId = toOld518Id(sel.viceCaptainId);
+              sel.wicketkeeperId = toOld518Id(sel.wicketkeeperId);
+              sel.battingOrderIds = sel.battingOrderIds.map(toOld518Id);
+              sel.preferredBowlerIds = sel.preferredBowlerIds.map(toOld518Id);
+              sel.substituteBenchIds = sel.substituteBenchIds.map(toOld518Id);
+              sel.impactPlayerCandidateIds = sel.impactPlayerCandidateIds.map(toOld518Id);
+              if (sel.primaryImpactPlayerId) {
+                sel.primaryImpactPlayerId = toOld518Id(sel.primaryImpactPlayerId);
+              }
+            }
+          }
+          if (fx.matchState) {
+            const ms = fx.matchState;
+            if (ms.result?.playerOfTheMatchId) {
+              ms.result.playerOfTheMatchId = toOld518Id(ms.result.playerOfTheMatchId);
+            }
+            for (const sub of [ms.impactSubUsed.home, ms.impactSubUsed.away]) {
+              if (!sub) continue;
+              sub.subInPlayerId = toOld518Id(sub.subInPlayerId);
+              sub.replacedPlayerId = toOld518Id(sub.replacedPlayerId);
+            }
+            for (const inn of ms.innings) {
+              if (!inn) continue;
+              inn.activeXIIds = inn.activeXIIds.map(toOld518Id);
+              inn.battingOrderIds = inn.battingOrderIds.map(toOld518Id);
+              if (inn.strikerId) inn.strikerId = toOld518Id(inn.strikerId);
+              if (inn.nonStrikerId) inn.nonStrikerId = toOld518Id(inn.nonStrikerId);
+              if (inn.currentBowlerId) inn.currentBowlerId = toOld518Id(inn.currentBowlerId);
+              if (inn.lastOverBowlerId) inn.lastOverBowlerId = toOld518Id(inn.lastOverBowlerId);
+              for (const b of inn.battingCard) {
+                b.playerId = toOld518Id(b.playerId);
+                if (b.bowlerId) b.bowlerId = toOld518Id(b.bowlerId);
+                if (b.fielderId) b.fielderId = toOld518Id(b.fielderId);
+              }
+              for (const bw of inn.bowlingCard) {
+                bw.playerId = toOld518Id(bw.playerId);
+              }
+              for (const f of inn.fallOfWickets) {
+                f.batterId = toOld518Id(f.batterId);
+              }
+              for (const ev of inn.deliveries) {
+                ev.strikerId = toOld518Id(ev.strikerId);
+                ev.nonStrikerId = toOld518Id(ev.nonStrikerId);
+                ev.bowlerId = toOld518Id(ev.bowlerId);
+                if (ev.dismissedPlayerId) ev.dismissedPlayerId = toOld518Id(ev.dismissedPlayerId);
+                if (ev.fielderId) ev.fielderId = toOld518Id(ev.fielderId);
+              }
+              for (const ev of inn.currentOverEvents) {
+                ev.strikerId = toOld518Id(ev.strikerId);
+                ev.nonStrikerId = toOld518Id(ev.nonStrikerId);
+                ev.bowlerId = toOld518Id(ev.bowlerId);
+                if (ev.dismissedPlayerId) ev.dismissedPlayerId = toOld518Id(ev.dismissedPlayerId);
+                if (ev.fielderId) ev.fielderId = toOld518Id(ev.fielderId);
+              }
+            }
+          }
+        }
+      }
+      if (old518Save.derivedStats) {
+        for (const bucket of [
+          old518Save.derivedStats.orangeCap,
+          old518Save.derivedStats.purpleCap,
+          old518Save.derivedStats.mostSixes,
+          old518Save.derivedStats.mvpLeaders
+        ]) {
+          for (const row of bucket) {
+            row.playerId = toOld518Id(row.playerId);
+          }
+        }
+      }
+      old518Save.metadata.checksumSha256 = computePortableSaveChecksum(old518Save);
+      const r26f = await previewAndRestoreSave(srvAfterWipe.baseUrl, old518Save, 'NEW_GAME');
+      assert.ok(r26f.preview.migrationNotes.length > 0, '518p-46s restore must report migration notes');
+      assert.ok(
+        !r26f.restore.season!.unsoldPoolIds.includes(marshOldId) &&
+          !r26f.restore.season!.unsoldPoolIds.includes(livingstone518Id),
+        'Removed unbought Mitchell Marsh and Liam Livingstone must be pruned from 518p-46s unsold pool'
+      );
+      for (const team of Object.values(r26f.restore.season!.franchises)) {
+        for (const p of team.squad) {
+          assert.strictEqual(
+            normalizePlayerName(PLAYER_BY_ID[p.playerId].name),
+            normalizePlayerName(p.name)
+          );
+        }
+      }
+
+      // 26g: Immediately previous 517p-46s save (post-Mitchell Marsh, with Liam Livingstone unbought & shifted cat_###) restores cleanly
+      const old517Cand = getHistoricalCatalogCandidates().find(
+        (c) =>
+          c.totalPlayers === 517 &&
+          c.totalSets === 46 &&
+          !c.idByNormName.has('mitchell marsh') &&
+          c.idByNormName.has('liam livingstone') &&
+          c.idByNormName.has('kuldeep yadav')
+      );
+      assert.ok(old517Cand, 'Expected historical 517p-46s candidate containing Liam Livingstone');
+      const livingstoneOldId = old517Cand.idByNormName.get('liam livingstone')!;
+      const old517Save = structuredClone(save9.save);
+      const toOld517Id = (currentId: string): string => {
+        const curProfile = PLAYER_BY_ID[currentId];
+        if (!curProfile) return currentId;
+        return old517Cand.idByNormName.get(normalizePlayerName(curProfile.name)) ?? currentId;
+      };
+      old517Save.metadata.catalogVersion = 'ipl-pool-v2-517p-46s';
+      old517Save.playerCatalog = {
+        catalogVersion: 'ipl-pool-v2-517p-46s',
+        totalPlayers: 517,
+        totalSets: 46,
+        setOrder: [...old517Cand.setOrder],
+        playerIds: [...old517Cand.playerIds]
+      };
+      if (old517Save.auction) {
+        old517Save.auction.queuePlayerIds = [...old517Cand.playerIds];
+        if (old517Save.auction.currentPlayer) {
+          old517Save.auction.currentPlayer.id = toOld517Id(old517Save.auction.currentPlayer.id);
+        }
+        for (const sold of old517Save.auction.soldPlayers) {
+          sold.player.id = toOld517Id(sold.player.id);
+        }
+        for (const team of Object.values(old517Save.auction.franchises)) {
+          for (const p of team.squad) {
+            p.playerId = toOld517Id(p.playerId);
+          }
+        }
+        old517Save.auction.unsoldPlayerIds = [
+          ...old517Save.auction.unsoldPlayerIds.map(toOld517Id),
+          livingstoneOldId
+        ];
+        for (const feed of old517Save.auction.activityFeed) {
+          if (feed.playerId !== 'system' && feed.playerId !== 'auction-system') {
+            feed.playerId = toOld517Id(feed.playerId);
+          }
+        }
+      }
+      if (old517Save.season) {
+        for (const team of Object.values(old517Save.season.franchises)) {
+          for (const p of team.squad) {
+            p.playerId = toOld517Id(p.playerId);
+          }
+        }
+        old517Save.season.unsoldPoolIds = [
+          ...old517Save.season.unsoldPoolIds.map(toOld517Id),
+          livingstoneOldId
+        ];
+        for (const fx of old517Save.season.fixtures) {
+          if (fx.result?.playerOfTheMatchId) {
+            fx.result.playerOfTheMatchId = toOld517Id(fx.result.playerOfTheMatchId);
+          }
+          if (fx.preparation) {
+            for (const sel of [fx.preparation.homeSelection, fx.preparation.awaySelection]) {
+              sel.playingXIIds = sel.playingXIIds.map(toOld517Id);
+              sel.captainId = toOld517Id(sel.captainId);
+              sel.viceCaptainId = toOld517Id(sel.viceCaptainId);
+              sel.wicketkeeperId = toOld517Id(sel.wicketkeeperId);
+              sel.battingOrderIds = sel.battingOrderIds.map(toOld517Id);
+              sel.preferredBowlerIds = sel.preferredBowlerIds.map(toOld517Id);
+              sel.substituteBenchIds = sel.substituteBenchIds.map(toOld517Id);
+              sel.impactPlayerCandidateIds = sel.impactPlayerCandidateIds.map(toOld517Id);
+              if (sel.primaryImpactPlayerId) {
+                sel.primaryImpactPlayerId = toOld517Id(sel.primaryImpactPlayerId);
+              }
+            }
+          }
+          if (fx.matchState) {
+            const ms = fx.matchState;
+            if (ms.result?.playerOfTheMatchId) {
+              ms.result.playerOfTheMatchId = toOld517Id(ms.result.playerOfTheMatchId);
+            }
+            for (const sub of [ms.impactSubUsed.home, ms.impactSubUsed.away]) {
+              if (!sub) continue;
+              sub.subInPlayerId = toOld517Id(sub.subInPlayerId);
+              sub.replacedPlayerId = toOld517Id(sub.replacedPlayerId);
+            }
+            for (const inn of ms.innings) {
+              if (!inn) continue;
+              inn.activeXIIds = inn.activeXIIds.map(toOld517Id);
+              inn.battingOrderIds = inn.battingOrderIds.map(toOld517Id);
+              if (inn.strikerId) inn.strikerId = toOld517Id(inn.strikerId);
+              if (inn.nonStrikerId) inn.nonStrikerId = toOld517Id(inn.nonStrikerId);
+              if (inn.currentBowlerId) inn.currentBowlerId = toOld517Id(inn.currentBowlerId);
+              if (inn.lastOverBowlerId) inn.lastOverBowlerId = toOld517Id(inn.lastOverBowlerId);
+              for (const b of inn.battingCard) {
+                b.playerId = toOld517Id(b.playerId);
+                if (b.bowlerId) b.bowlerId = toOld517Id(b.bowlerId);
+                if (b.fielderId) b.fielderId = toOld517Id(b.fielderId);
+              }
+              for (const bw of inn.bowlingCard) {
+                bw.playerId = toOld517Id(bw.playerId);
+              }
+              for (const f of inn.fallOfWickets) {
+                f.batterId = toOld517Id(f.batterId);
+              }
+              for (const ev of inn.deliveries) {
+                ev.strikerId = toOld517Id(ev.strikerId);
+                ev.nonStrikerId = toOld517Id(ev.nonStrikerId);
+                ev.bowlerId = toOld517Id(ev.bowlerId);
+                if (ev.dismissedPlayerId) ev.dismissedPlayerId = toOld517Id(ev.dismissedPlayerId);
+                if (ev.fielderId) ev.fielderId = toOld517Id(ev.fielderId);
+              }
+              for (const ev of inn.currentOverEvents) {
+                ev.strikerId = toOld517Id(ev.strikerId);
+                ev.nonStrikerId = toOld517Id(ev.nonStrikerId);
+                ev.bowlerId = toOld517Id(ev.bowlerId);
+                if (ev.dismissedPlayerId) ev.dismissedPlayerId = toOld517Id(ev.dismissedPlayerId);
+                if (ev.fielderId) ev.fielderId = toOld517Id(ev.fielderId);
+              }
+            }
+          }
+        }
+      }
+      if (old517Save.derivedStats) {
+        for (const bucket of [
+          old517Save.derivedStats.orangeCap,
+          old517Save.derivedStats.purpleCap,
+          old517Save.derivedStats.mostSixes,
+          old517Save.derivedStats.mvpLeaders
+        ]) {
+          for (const row of bucket) {
+            row.playerId = toOld517Id(row.playerId);
+          }
+        }
+      }
+      old517Save.metadata.checksumSha256 = computePortableSaveChecksum(old517Save);
+      const r26g = await previewAndRestoreSave(srvAfterWipe.baseUrl, old517Save, 'NEW_GAME');
+      assert.ok(r26g.preview.migrationNotes.length > 0, '517p-46s restore must report migration notes');
+      assert.ok(
+        !r26g.restore.season!.unsoldPoolIds.includes(livingstoneOldId),
+        'Removed unbought Liam Livingstone must be pruned from 517p-46s unsold pool'
+      );
+      for (const team of Object.values(r26g.restore.season!.franchises)) {
+        for (const p of team.squad) {
+          assert.strictEqual(
+            normalizePlayerName(PLAYER_BY_ID[p.playerId].name),
+            normalizePlayerName(p.name)
+          );
+        }
+      }
+
+      console.log('   [OK] Scenario 26 passed.');
     } finally {
       await srvAfterWipe.stop();
       await fs.rm(wipedDataDir, { recursive: true, force: true }).catch(() => {});
     }
 
-    console.log('\nPASS: All 25 Portable Game Save, Restore & New Game Management scenarios passed!');
+    console.log('\nPASS: All 26 Portable Game Save, Restore & Historical Compatibility scenarios passed!');
   } finally {
     await srvMain.stop();
     await srvClean.stop();

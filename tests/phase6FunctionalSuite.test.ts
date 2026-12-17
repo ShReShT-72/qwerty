@@ -17,7 +17,7 @@ import type {
   TournamentFixture
 } from '../src/shared/types.ts';
 import { FRANCHISES } from '../src/data/franchises.ts';
-import { SET_ORDER } from '../src/data/players.ts';
+import { PLAYER_PROFILES, SET_ORDER } from '../src/data/players.ts';
 import { createInitialAuctionState, applyFranchiseBid } from '../src/engine/auctionEngine.ts';
 import { getDefaultAuctionConfig, getNextBidAmountLakhs } from '../src/engine/rules.ts';
 import { validateTeamMatchSelection } from '../src/engine/matchPrepEngine.ts';
@@ -627,7 +627,7 @@ async function runSuiteA_AuctionFunctional(baseUrl: string, tempDataDir: string)
 }
 
 async function runSuiteB_PlayerPoolVerification(baseUrl: string, tempDataDir: string): Promise<void> {
-  console.log('\n[Suite B] Player Pool Verification (Catalog, 48 Sets, Filters, Read-Only Safety)...');
+  console.log(`\n[Suite B] Player Pool Verification (Catalog, ${SET_ORDER.length} Sets, Filters, Read-Only Safety)...`);
 
   // Create active auction so we verify read-only safety against live auction state
   const created = await reqJson<{ state: AuctionState }>(baseUrl, '/api/auctions', {
@@ -650,10 +650,22 @@ async function runSuiteB_PlayerPoolVerification(baseUrl: string, tempDataDir: st
     '/api/catalog?mode=MEGA_AUCTION'
   );
   assert.strictEqual(catRes.status, 200);
-  assert.strictEqual(catRes.json.players.length, 519, 'Catalog must return 519 players');
+  const expectedPlayerCount = PLAYER_PROFILES.length;
+  const expectedSetCount = SET_ORDER.length;
+  assert.strictEqual(expectedPlayerCount, 516, 'Authoritative catalog must have 516 players');
+  assert.strictEqual(expectedSetCount, 46, 'Authoritative catalog must have 46 sets');
+  assert.strictEqual(catRes.json.players.length, expectedPlayerCount, `Catalog must return ${expectedPlayerCount} players`);
+  assert.ok(
+    !catRes.json.players.some((p) => p.name.toLowerCase().includes('mitchell marsh')),
+    'Mitchell Marsh must not appear in auction catalog'
+  );
+  assert.ok(
+    !catRes.json.players.some((p) => p.name.toLowerCase().includes('liam livingstone')),
+    'Liam Livingstone must not appear in auction catalog'
+  );
 
   const distinctSets = Array.from(new Set(catRes.json.players.map((p) => p.eligibility.auctionSet)));
-  assert.strictEqual(distinctSets.length, 48, 'Catalog must span all 48 sets');
+  assert.strictEqual(distinctSets.length, expectedSetCount, `Catalog must span all ${expectedSetCount} sets`);
   for (const s of SET_ORDER) {
     assert.ok(distinctSets.includes(s), `Missing expected set ${s} from catalog`);
   }
@@ -666,8 +678,9 @@ async function runSuiteB_PlayerPoolVerification(baseUrl: string, tempDataDir: st
   }
   const indianCount = players.filter((p) => !p.isOverseas).length;
   const overseasCount = players.filter((p) => p.isOverseas).length;
-  assert.strictEqual(indianCount + overseasCount, 519);
-  assert.ok(indianCount > 0 && overseasCount > 0);
+  assert.strictEqual(indianCount, 364, 'Catalog must contain 364 Indian players');
+  assert.strictEqual(overseasCount, 152, 'Catalog must contain 152 Overseas players');
+  assert.strictEqual(indianCount + overseasCount, expectedPlayerCount);
 
   const wkPlayers = players.filter((p) => p.role === 'Wicketkeeper Batter');
   assert.ok(wkPlayers.length >= 20, 'Role filter Wicketkeeper Batter must return players');
@@ -688,7 +701,7 @@ async function runSuiteB_PlayerPoolVerification(baseUrl: string, tempDataDir: st
   }
   assert.strictEqual(
     statusCounts.SOLD + statusCounts.UNSOLD + statusCounts.CURRENT + statusCounts.YET_TO_AUCTION,
-    519
+    expectedPlayerCount
   );
 
   // Assert zero state mutations after catalog & filtering
@@ -711,7 +724,7 @@ async function runSuiteB_PlayerPoolVerification(baseUrl: string, tempDataDir: st
     /basePriceFilter|setBasePriceFilter/i.test(poolViewSrc) ||
     /basePriceFilter|setBasePriceFilter/i.test(dbViewSrc);
   console.log(
-    `   [PASS] Suite B complete: 519 players, 48 sets, zero auction mutation; UI basePriceFilter present=${hasBasePriceFilter}`
+    `   [PASS] Suite B complete: ${expectedPlayerCount} players, ${expectedSetCount} sets, zero auction mutation; UI basePriceFilter present=${hasBasePriceFilter}`
   );
 }
 
@@ -947,17 +960,43 @@ async function runSuiteD_MatchPrepValidation(baseUrl: string): Promise<void> {
   assert.strictEqual(ovsCheck.valid, false, '5 overseas in XI must fail validation');
   assert.ok(ovsCheck.errors.some((e) => /Overseas limit exceeded/i.test(e)));
 
-  // Reject missing / non-specialist wicketkeeper
-  const nonWkPlayer = team.squad.find((p) => baseSel.playingXIIds.includes(p.playerId) && p.role !== 'Wicketkeeper Batter');
-  if (nonWkPlayer) {
+  // Reject ineligible wicketkeeper (All-rounders & Bowlers) while allowing Pure Batters
+  const ineligibleWkPlayer = team.squad.find(
+    (p) =>
+      baseSel.playingXIIds.includes(p.playerId) &&
+      p.role !== 'Wicketkeeper Batter' &&
+      p.role !== 'Batter'
+  );
+  if (ineligibleWkPlayer) {
     const badWk = await reqJson(baseUrl, `/api/seasons/${season.id}/matches/${fix.id}/selection`, {
       method: 'PUT',
       body: JSON.stringify({
-        selection: { ...baseSel, wicketkeeperId: nonWkPlayer.playerId },
+        selection: { ...baseSel, wicketkeeperId: ineligibleWkPlayer.playerId },
         confirm: true
       })
     });
-    assert.strictEqual(badWk.status, 400, 'Non-specialist wicketkeeper must fail when squad has keeper');
+    assert.strictEqual(
+      badWk.status,
+      400,
+      `Ineligible wicketkeeper (${ineligibleWkPlayer.role}) must fail validation`
+    );
+  }
+  const pureBatterInXI = team.squad.find(
+    (p) => baseSel.playingXIIds.includes(p.playerId) && p.role === 'Batter'
+  );
+  if (pureBatterInXI) {
+    const batWk = await reqJson(baseUrl, `/api/seasons/${season.id}/matches/${fix.id}/selection`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        selection: { ...baseSel, wicketkeeperId: pureBatterInXI.playerId },
+        confirm: true
+      })
+    });
+    assert.strictEqual(
+      batWk.status,
+      200,
+      'Pure Batter must be eligible to fill Wicketkeeper role'
+    );
   }
 
   // Reject captain === viceCaptain
