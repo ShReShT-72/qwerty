@@ -136,7 +136,7 @@ function getSetValuationPolicy(
     if (norm === 'gurnoor brar') {
       return { mode: 'SET_RANGE', minLakhs: 250, maxLakhs: 400, urgentMaxLakhs: 450 };
     }
-    if (norm === 'ravi bishnoi') {
+    if (norm === 'ravi bishnoi' || norm === 'akash deep') {
       return { mode: 'SET_RANGE', minLakhs: 500, maxLakhs: 800, urgentMaxLakhs: 850 };
     }
     if (player.isOverseas) {

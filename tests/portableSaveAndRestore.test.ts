@@ -1190,7 +1190,11 @@ async function main(): Promise<void> {
           'p_sdnv_prasad',
           'p_blessing_muzarabani',
           'p_james_coles',
-          'p_keshav_maharaj'
+          'p_keshav_maharaj',
+          'p_paul_walter',
+          'p_jj_basson',
+          'p_jakeem_pollard',
+          'p_ottneil_baartman'
         ];
         const futureIdSet = new Set(futureIds);
         for (const futureId of futureIds) {

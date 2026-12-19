@@ -591,5 +591,44 @@ export const PLAYER_CAREER_ENRICHMENT: Record<string, PlayerCareerEnrichmentReco
       {"franchiseCode":"RR","franchiseName":"Rajasthan Royals","seasons":[2024],"matches":2}
     ],
     "profileAuditStatus": "VERIFIED"
+  },
+  "p_paul_walter": {
+    "dateOfBirth": "1994-05-28",
+    "formatStats": null,
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_jj_basson": {
+    "dateOfBirth": "2008-04-07",
+    "formatStats": null,
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_jakeem_pollard": {
+    "dateOfBirth": "2008-02-26",
+    "formatStats": null,
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_ottneil_baartman": {
+    "dateOfBirth": "1993-03-18",
+    "formatStats": {
+      "ipl": null,
+      "t20": {
+        "batting": {"matches":21,"innings":6,"runs":14,"highestScore":"12","battingAvg":3.5,"strikeRate":40,"centuries":0,"halfCenturies":0,"fours":1,"sixes":0},
+        "bowling": {"matches":21,"innings":21,"wickets":29,"bowlingAvg":20.38,"economy":8.11,"bowlingStrikeRate":15.07,"bestBowling":"4/11","fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":6,"innings":5,"runs":16,"highestScore":"10","battingAvg":16,"strikeRate":43.24,"centuries":0,"halfCenturies":0,"fours":0,"sixes":0},
+        "bowling": {"matches":6,"innings":6,"wickets":8,"bowlingAvg":27.62,"economy":5.26,"bowlingStrikeRate":31.5,"bestBowling":"2/32","fiveWickets":0}
+      },
+      "test": null
+    },
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
   }
 };

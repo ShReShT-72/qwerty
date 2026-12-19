@@ -14,7 +14,11 @@ import {
   isSpinBowlerProfile,
   selectDefaultWicketkeeper
 } from '../src/engine/matchPrepEngine.ts';
-import { computeFairMarketValueLakhs } from '../src/engine/valuation.ts';
+import {
+  computeFairMarketValueLakhs,
+  computePlayerSalaryCapLakhs,
+  computePlayerUrgentSalaryCapLakhs
+} from '../src/engine/valuation.ts';
 import { hydrateSeasonCareerEnrichment } from '../src/server/persistence.ts';
 import {
   calculateAgeFromDob,
@@ -78,7 +82,7 @@ function toTournamentRecord(profile: PlayerProfile): TournamentPlayerRecord {
 
 async function run() {
   console.log('1. Checking player catalogue structural invariants...');
-  assert.strictEqual(PLAYER_PROFILES.length, 520, 'Active player count must be 520');
+  assert.strictEqual(PLAYER_PROFILES.length, 524, 'Active player count must be 524');
   assert.strictEqual(SET_ORDER.length, 47, 'Auction set count must be 47');
   const al2Idx = SET_ORDER.indexOf('AL2');
   assert.ok(al2Idx !== -1 && SET_ORDER[al2Idx + 1] === 'WK2', 'WK2 must be placed immediately below AL2');
@@ -160,6 +164,14 @@ async function run() {
   assert.strictEqual(natarajan.defaultBasePriceLakhs, 100);
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[natarajan.id]?.basePriceLakhs, 100);
 
+  const akashDeep = PLAYER_BY_ID['p_akash_deep'];
+  assert.ok(akashDeep, 'Akash Deep must exist');
+  const akashElig = SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[akashDeep.id];
+  assert.strictEqual(computePlayerSalaryCapLakhs(akashDeep, akashElig), 800, 'Akash Deep normal max cap must be 800L (8 Cr)');
+  assert.strictEqual(computePlayerUrgentSalaryCapLakhs(akashDeep, akashElig), 850, 'Akash Deep urgent max cap must be 850L (8.50 Cr)');
+  const akashFmv = computeFairMarketValueLakhs(akashDeep, akashElig);
+  assert.ok(akashFmv >= 500 && akashFmv <= 800, `Akash Deep FMV (${akashFmv}) must stay in 500..800L`);
+
   const ferreira = PLAYER_BY_ID['cat_107'];
   assert.strictEqual(ferreira.name, 'Donovan Ferreira');
   assert.strictEqual(ferreira.role, 'Batter');
@@ -186,17 +198,75 @@ async function run() {
   assert.strictEqual(tripuranaVijay.name, 'Tripurana Vijay');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[tripuranaVijay.id]?.auctionSet, 'UAL2');
 
-  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_131']?.auctionSet, 'UAL1', 'Ajay Mandal must be in UAL1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_131']?.auctionSet, 'UAL3', 'Ajay Mandal must be in UAL3');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_159']?.auctionSet, 'UAL1', 'Raj Angad Bawa must be in UAL1');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_238']?.auctionSet, 'Set 5', 'Mahipal Lomror must be in Set 5');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_239']?.auctionSet, 'Set 5', 'Prashant Veer must be in Set 5');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_234']?.auctionSet, 'UAL1', 'Uday Saharan must be in UAL1');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_229']?.auctionSet, 'UAL4', 'Abhinav Tejrana must be in UAL4');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_325']?.auctionSet, 'Set 5', 'Bailapudi Yeswanth must be in Set 5');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_swapnil']?.auctionSet, 'USP2', 'Swapnil Singh must be in USP2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_236']?.auctionSet, 'UFA3', 'Edhen Tom must be in UFA3');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_129']?.auctionSet, 'UFA1', 'Abhinandan Singh must be in UFA1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_176']?.auctionSet, 'UFA1', 'Yudhvir Charak must be in UFA1');
+
+  const paulWalter = PLAYER_BY_ID['p_paul_walter'];
+  assert.ok(paulWalter, 'Paul Walter must exist');
+  assert.strictEqual(paulWalter.isOverseas, true);
+  assert.strictEqual(paulWalter.role, 'Batting All-rounder');
+  assert.strictEqual(paulWalter.battingStyle, 'Left-hand bat');
+  assert.strictEqual(paulWalter.bowlingStyle, 'Left-arm medium-fast');
+  assert.strictEqual(paulWalter.dateOfBirth, '1994-05-28');
+  assert.strictEqual(paulWalter.defaultBasePriceLakhs, 50);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_paul_walter']?.auctionSet, 'UAL1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_paul_walter']?.cappedStatus, 'Uncapped');
+
+  const jjBasson = PLAYER_BY_ID['p_jj_basson'];
+  assert.ok(jjBasson, 'JJ Basson must exist');
+  assert.strictEqual(jjBasson.isOverseas, true);
+  assert.strictEqual(jjBasson.role, 'Bowling All-rounder');
+  assert.strictEqual(jjBasson.battingStyle, 'Left-hand bat');
+  assert.strictEqual(jjBasson.bowlingStyle, 'Left-arm fast-medium');
+  assert.strictEqual(jjBasson.dateOfBirth, '2008-04-07');
+  assert.strictEqual(jjBasson.defaultBasePriceLakhs, 30);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_jj_basson']?.auctionSet, 'UAL2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_jj_basson']?.cappedStatus, 'Uncapped');
+
+  const jakeemPollard = PLAYER_BY_ID['p_jakeem_pollard'];
+  assert.ok(jakeemPollard, 'Jakeem Pollard must exist');
+  assert.strictEqual(jakeemPollard.isOverseas, true);
+  assert.strictEqual(jakeemPollard.role, 'Fast Bowler');
+  assert.strictEqual(jakeemPollard.battingStyle, 'Left-hand bat');
+  assert.strictEqual(jakeemPollard.bowlingStyle, 'Left-arm fast-medium');
+  assert.strictEqual(jakeemPollard.dateOfBirth, '2008-02-26');
+  assert.strictEqual(jakeemPollard.defaultBasePriceLakhs, 30);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_jakeem_pollard']?.auctionSet, 'UFA2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_jakeem_pollard']?.cappedStatus, 'Uncapped');
+
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_384']?.auctionSet, 'USP1', 'Jhathavedh Subramanyan must be in USP1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_338']?.auctionSet, 'AL1', 'Tom Curran must be in AL1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_coetzee']?.auctionSet, 'FA4', 'Gerald Coetzee must be in FA4');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_lockie']?.auctionSet, 'FA4', 'Lockie Ferguson must be in FA4');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_215']?.auctionSet, 'FA4', 'Matt Henry must be in FA4');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_217']?.auctionSet, 'FA3', 'Shivam Mavi must be in FA3');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_344']?.auctionSet, 'FA1', 'Navdeep Saini must be in FA1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_473']?.auctionSet, 'UFA1', 'Brijesh Sharma must be in UFA1');
+
+  const ottneilBaartman = PLAYER_BY_ID['p_ottneil_baartman'];
+  assert.ok(ottneilBaartman, 'Ottneil Baartman must exist');
+  assert.strictEqual(ottneilBaartman.isOverseas, true);
+  assert.strictEqual(ottneilBaartman.role, 'Fast Bowler');
+  assert.strictEqual(ottneilBaartman.battingStyle, 'Right-hand bat');
+  assert.strictEqual(ottneilBaartman.bowlingStyle, 'Right-arm fast-medium');
+  assert.strictEqual(ottneilBaartman.dateOfBirth, '1993-03-18');
+  assert.strictEqual(ottneilBaartman.defaultBasePriceLakhs, 100);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_ottneil_baartman']?.auctionSet, 'FA1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_ottneil_baartman']?.cappedStatus, 'Capped');
 
   const indianCount = PLAYER_PROFILES.filter((p) => !p.isOverseas).length;
   const overseasCount = PLAYER_PROFILES.filter((p) => p.isOverseas).length;
   assert.strictEqual(indianCount, 365, 'Indian player count must be 365');
-  assert.strictEqual(overseasCount, 155, 'Overseas player count must be 155');
+  assert.strictEqual(overseasCount, 159, 'Overseas player count must be 159');
 
   const ids = new Set<string>();
   const names = new Set<string>();
@@ -259,7 +329,7 @@ async function run() {
   assert.strictEqual(isSpinBowlerProfile(toTournamentRecord(vipraj)), true);
   assert.ok(vipraj.attributes.spinBowling > vipraj.attributes.paceBowling);
 
-  console.log('3. Auditing global role-attribute alignment across all 516 players...');
+  console.log('3. Auditing global role-attribute alignment across all 524 players...');
   for (const p of PLAYER_PROFILES) {
     const rec = toTournamentRecord(p);
     if (p.role === 'Spin Bowler') {
@@ -310,7 +380,7 @@ async function run() {
       assert.strictEqual(p.formatStats, null, `Flagged player ${p.name} must not invent stats`);
     }
   }
-  assert.deepStrictEqual(auditCounts, { VERIFIED: 505, PARTIAL: 3, REVIEW_REQUIRED: 12 });
+  assert.deepStrictEqual(auditCounts, { VERIFIED: 509, PARTIAL: 3, REVIEW_REQUIRED: 12 });
 
   // Dynamic DOB & Age precision check
   assert.strictEqual(calculateAgeFromDob('1988-11-05', new Date('2026-11-04T00:00:00Z')), 37);
