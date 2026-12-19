@@ -525,4 +525,71 @@ export const PLAYER_CAREER_ENRICHMENT: Record<string, PlayerCareerEnrichmentReco
   "cat_514": {"dateOfBirth":null,"formatStats":null,"iplFranchiseHistory":[],"iplFranchiseStints":[],"profileAuditStatus":"REVIEW_REQUIRED"},
   "cat_515": {"dateOfBirth":"1999-10-16","formatStats":null,"iplFranchiseHistory":[],"iplFranchiseStints":[],"profileAuditStatus":"VERIFIED"},
   "cat_516": {"dateOfBirth":"2004-05-01","formatStats":null,"iplFranchiseHistory":[],"iplFranchiseStints":[],"profileAuditStatus":"VERIFIED"},
+  "p_blessing_muzarabani": {
+    "dateOfBirth": "1996-10-02",
+    "formatStats": {
+      "ipl": {
+        "batting": {"matches":2,"innings":0,"runs":null,"highestScore":null,"battingAvg":null,"strikeRate":null,"centuries":null,"halfCenturies":null,"fours":null,"sixes":null},
+        "bowling": {"matches":2,"innings":2,"wickets":4,"bowlingAvg":18.75,"economy":10.71,"bowlingStrikeRate":10.5,"bestBowling":"4/41","fiveWickets":0}
+      },
+      "t20": {
+        "batting": {"matches":100,"innings":35,"runs":66,"highestScore":"9","battingAvg":3.3,"strikeRate":66.67,"centuries":0,"halfCenturies":0,"fours":7,"sixes":2},
+        "bowling": {"matches":100,"innings":97,"wickets":118,"bowlingAvg":21.92,"economy":7.29,"bowlingStrikeRate":18.03,"bestBowling":"4/17","fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":65,"innings":47,"runs":155,"highestScore":"17","battingAvg":5.74,"strikeRate":48.14,"centuries":0,"halfCenturies":0,"fours":11,"sixes":4},
+        "bowling": {"matches":65,"innings":63,"wickets":77,"bowlingAvg":34.66,"economy":5.09,"bowlingStrikeRate":40.9,"bestBowling":"5/49","fiveWickets":1}
+      },
+      "test": {
+        "batting": {"matches":21,"innings":36,"runs":361,"highestScore":"59","battingAvg":13.37,"strikeRate":53.65,"centuries":0,"halfCenturies":1,"fours":50,"sixes":8},
+        "bowling": {"matches":21,"innings":32,"wickets":80,"bowlingAvg":25.75,"economy":3.18,"bowlingStrikeRate":48.51,"bestBowling":"7/58","fiveWickets":3}
+      }
+    },
+    "iplFranchiseHistory": ["KKR"],
+    "iplFranchiseStints": [
+      {"franchiseCode":"KKR","franchiseName":"Kolkata Knight Riders","seasons":[2026],"matches":2,"isCurrent":true}
+    ],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_james_coles": {
+    "dateOfBirth": "2004-04-02",
+    "formatStats": {
+      "ipl": null,
+      "t20": {
+        "batting": {"matches":4,"innings":2,"runs":49,"highestScore":"33","battingAvg":24.5,"strikeRate":106.53,"centuries":0,"halfCenturies":0,"fours":2,"sixes":2},
+        "bowling": {"matches":4,"innings":4,"wickets":0,"bowlingAvg":null,"economy":9.11,"bowlingStrikeRate":null,"bestBowling":"0/14","fiveWickets":0}
+      },
+      "odi": null,
+      "test": null
+    },
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_keshav_maharaj": {
+    "dateOfBirth": "1990-02-07",
+    "formatStats": {
+      "ipl": {
+        "batting": {"matches":2,"innings":1,"runs":1,"highestScore":"1","battingAvg":1,"strikeRate":50,"centuries":0,"halfCenturies":0,"fours":0,"sixes":0},
+        "bowling": {"matches":2,"innings":2,"wickets":2,"bowlingAvg":19.5,"economy":6.5,"bowlingStrikeRate":18,"bestBowling":"2/23","fiveWickets":0}
+      },
+      "t20": {
+        "batting": {"matches":54,"innings":19,"runs":107,"highestScore":"41","battingAvg":8.92,"strikeRate":84.26,"centuries":0,"halfCenturies":0,"fours":6,"sixes":5},
+        "bowling": {"matches":54,"innings":54,"wickets":55,"bowlingAvg":26.31,"economy":7.87,"bowlingStrikeRate":20.05,"bestBowling":"3/24","fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":61,"innings":34,"runs":354,"highestScore":"40","battingAvg":14.75,"strikeRate":84.9,"centuries":0,"halfCenturies":0,"fours":39,"sixes":6},
+        "bowling": {"matches":61,"innings":60,"wickets":83,"bowlingAvg":29.89,"economy":4.72,"bowlingStrikeRate":38.04,"bestBowling":"5/33","fiveWickets":1}
+      },
+      "test": {
+        "batting": {"matches":63,"innings":97,"runs":1369,"highestScore":"84","battingAvg":15.56,"strikeRate":61.01,"centuries":0,"halfCenturies":6,"fours":155,"sixes":30},
+        "bowling": {"matches":63,"innings":108,"wickets":220,"bowlingAvg":29.55,"economy":3.12,"bowlingStrikeRate":56.74,"bestBowling":"9/129","fiveWickets":12}
+      }
+    },
+    "iplFranchiseHistory": ["RR"],
+    "iplFranchiseStints": [
+      {"franchiseCode":"RR","franchiseName":"Rajasthan Royals","seasons":[2024],"matches":2}
+    ],
+    "profileAuditStatus": "VERIFIED"
+  }
 };

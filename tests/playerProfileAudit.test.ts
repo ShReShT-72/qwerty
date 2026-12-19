@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   PLAYER_BY_ID,
   PLAYER_PROFILES,
+  SEASON_ELIGIBILITY_TABLE,
   SET_ORDER,
   normalizePlayerName
 } from '../src/data/players.ts';
@@ -77,13 +78,125 @@ function toTournamentRecord(profile: PlayerProfile): TournamentPlayerRecord {
 
 async function run() {
   console.log('1. Checking player catalogue structural invariants...');
-  assert.strictEqual(PLAYER_PROFILES.length, 516, 'Active player count must remain 516');
-  assert.strictEqual(SET_ORDER.length, 46, 'Auction set count must remain 46');
+  assert.strictEqual(PLAYER_PROFILES.length, 520, 'Active player count must be 520');
+  assert.strictEqual(SET_ORDER.length, 47, 'Auction set count must be 47');
+  const al2Idx = SET_ORDER.indexOf('AL2');
+  assert.ok(al2Idx !== -1 && SET_ORDER[al2Idx + 1] === 'WK2', 'WK2 must be placed immediately below AL2');
+  const wk2Players = PLAYER_PROFILES.filter(
+    (p) => SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[p.id]?.auctionSet === 'WK2'
+  );
+  assert.deepStrictEqual(
+    wk2Players.map((p) => p.name).sort(),
+    ['Connor Esterhuizen', 'Devon Conway', 'Kusal Mendis', 'Kusal Perera', 'Matthew Breetzke']
+  );
+  const connor = wk2Players.find((p) => p.name === 'Connor Esterhuizen')!;
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[connor.id]?.cappedStatus, 'Capped');
+  const siddharthJoon = PLAYER_PROFILES.find((p) => p.name === 'Siddharth Joon')!;
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[siddharthJoon.id]?.auctionSet, 'Set 5');
+  const tejasviDahiya = PLAYER_PROFILES.find((p) => p.name === 'Tejasvi Dahiya')!;
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[tejasviDahiya.id]?.auctionSet, 'Set 5');
+  const salilArora = PLAYER_PROFILES.find((p) => p.name === 'Salil Arora')!;
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[salilArora.id]?.auctionSet, 'UWK1');
+  const raviSingh = PLAYER_PROFILES.find((p) => p.name === 'Ravi Singh')!;
+  assert.strictEqual(raviSingh.id, 'cat_314');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[raviSingh.id]?.auctionSet, 'UWK1');
+  const sdnvPrasad = PLAYER_PROFILES.find((p) => p.name === 'SDNV Prasad')!;
+  assert.ok(sdnvPrasad, 'SDNV Prasad must exist');
+  assert.strictEqual(sdnvPrasad.role, 'Wicketkeeper Batter');
+  assert.strictEqual(sdnvPrasad.battingStyle, 'Left-hand bat');
+  assert.strictEqual(sdnvPrasad.bowlingStyle, 'Does not bowl');
+  assert.strictEqual(sdnvPrasad.dateOfBirth, '2003-01-11');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[sdnvPrasad.id]?.auctionSet, 'UWK1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[sdnvPrasad.id]?.cappedStatus, 'Uncapped');
+
+  const muzarabani = PLAYER_BY_ID['p_blessing_muzarabani'];
+  assert.ok(muzarabani, 'Blessing Muzarabani must exist');
+  assert.strictEqual(muzarabani.name, 'Blessing Muzarabani');
+  assert.strictEqual(muzarabani.isOverseas, true);
+  assert.strictEqual(muzarabani.role, 'Fast Bowler');
+  assert.strictEqual(muzarabani.battingStyle, 'Right-hand bat');
+  assert.strictEqual(muzarabani.bowlingStyle, 'Right-arm fast-medium');
+  assert.strictEqual(muzarabani.dateOfBirth, '1996-10-02');
+  assert.strictEqual(muzarabani.defaultBasePriceLakhs, 75);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[muzarabani.id]?.auctionSet, 'FA1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[muzarabani.id]?.cappedStatus, 'Capped');
+  assert.deepStrictEqual(muzarabani.iplFranchiseHistory, ['KKR']);
+  assert.strictEqual(muzarabani.formatStats?.ipl?.bowling.wickets, 4);
+  assert.strictEqual(muzarabani.formatStats?.ipl?.batting.runs, null);
+
+  const jamesColes = PLAYER_BY_ID['p_james_coles'];
+  assert.ok(jamesColes, 'James Coles must exist');
+  assert.strictEqual(jamesColes.name, 'James Coles');
+  assert.strictEqual(jamesColes.isOverseas, true);
+  assert.strictEqual(jamesColes.role, 'Batting All-rounder');
+  assert.strictEqual(jamesColes.battingStyle, 'Right-hand bat');
+  assert.strictEqual(jamesColes.bowlingStyle, 'Left-arm orthodox');
+  assert.strictEqual(jamesColes.dateOfBirth, '2004-04-02');
+  assert.strictEqual(jamesColes.defaultBasePriceLakhs, 75);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[jamesColes.id]?.auctionSet, 'AL2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[jamesColes.id]?.cappedStatus, 'Capped');
+  assert.strictEqual(jamesColes.formatStats?.ipl, null);
+  assert.strictEqual(jamesColes.formatStats?.t20?.batting.runs, 49);
+  assert.strictEqual(jamesColes.formatStats?.t20?.bowling.wickets, 0);
+  assert.strictEqual(jamesColes.formatStats?.t20?.bowling.bowlingAvg, null);
+
+  const maharaj = PLAYER_BY_ID['p_keshav_maharaj'];
+  assert.ok(maharaj, 'Keshav Maharaj must exist');
+  assert.strictEqual(maharaj.name, 'Keshav Maharaj');
+  assert.strictEqual(maharaj.isOverseas, true);
+  assert.strictEqual(maharaj.role, 'Spin Bowler');
+  assert.strictEqual(maharaj.battingStyle, 'Right-hand bat');
+  assert.strictEqual(maharaj.bowlingStyle, 'Left-arm orthodox');
+  assert.strictEqual(maharaj.dateOfBirth, '1990-02-07');
+  assert.strictEqual(maharaj.defaultBasePriceLakhs, 100);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[maharaj.id]?.auctionSet, 'SP1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[maharaj.id]?.cappedStatus, 'Capped');
+  assert.deepStrictEqual(maharaj.iplFranchiseHistory, ['RR']);
+  assert.strictEqual(maharaj.formatStats?.ipl?.bowling.wickets, 2);
+  assert.strictEqual(maharaj.formatStats?.test?.bowling.wickets, 220);
+
+  const natarajan = PLAYER_BY_ID['p_natarajan'];
+  assert.ok(natarajan, 'T. Natarajan must exist');
+  assert.strictEqual(natarajan.defaultBasePriceLakhs, 100);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[natarajan.id]?.basePriceLakhs, 100);
+
+  const ferreira = PLAYER_BY_ID['cat_107'];
+  assert.strictEqual(ferreira.name, 'Donovan Ferreira');
+  assert.strictEqual(ferreira.role, 'Batter');
+
+  const jayantYadav = PLAYER_BY_ID['cat_111'];
+  assert.strictEqual(jayantYadav.name, 'Jayant Yadav');
+  assert.strictEqual(jayantYadav.defaultBasePriceLakhs, 30);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[jayantYadav.id]?.auctionSet, 'USP4');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[jayantYadav.id]?.basePriceLakhs, 30);
+
+  const jacobBethell = PLAYER_BY_ID['cat_075'];
+  assert.strictEqual(jacobBethell.name, 'Jacob Bethell');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[jacobBethell.id]?.auctionSet, 'Set 4');
+
+  const cooperConnolly = PLAYER_BY_ID['cat_106'];
+  assert.strictEqual(cooperConnolly.name, 'Cooper Connolly');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[cooperConnolly.id]?.auctionSet, 'Set 2');
+
+  const ashwinHebbar = PLAYER_BY_ID['cat_231'];
+  assert.strictEqual(ashwinHebbar.name, 'Ashwin Hebbar');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[ashwinHebbar.id]?.auctionSet, 'Set 5');
+
+  const tripuranaVijay = PLAYER_BY_ID['cat_170'];
+  assert.strictEqual(tripuranaVijay.name, 'Tripurana Vijay');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[tripuranaVijay.id]?.auctionSet, 'UAL2');
+
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_131']?.auctionSet, 'UAL1', 'Ajay Mandal must be in UAL1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_159']?.auctionSet, 'UAL1', 'Raj Angad Bawa must be in UAL1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_238']?.auctionSet, 'Set 5', 'Mahipal Lomror must be in Set 5');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_239']?.auctionSet, 'Set 5', 'Prashant Veer must be in Set 5');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_234']?.auctionSet, 'UAL1', 'Uday Saharan must be in UAL1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_229']?.auctionSet, 'UAL4', 'Abhinav Tejrana must be in UAL4');
 
   const indianCount = PLAYER_PROFILES.filter((p) => !p.isOverseas).length;
   const overseasCount = PLAYER_PROFILES.filter((p) => p.isOverseas).length;
-  assert.strictEqual(indianCount, 364, 'Indian player count must remain 364');
-  assert.strictEqual(overseasCount, 152, 'Overseas player count must remain 152');
+  assert.strictEqual(indianCount, 365, 'Indian player count must be 365');
+  assert.strictEqual(overseasCount, 155, 'Overseas player count must be 155');
 
   const ids = new Set<string>();
   const names = new Set<string>();
@@ -197,7 +310,7 @@ async function run() {
       assert.strictEqual(p.formatStats, null, `Flagged player ${p.name} must not invent stats`);
     }
   }
-  assert.deepStrictEqual(auditCounts, { VERIFIED: 501, PARTIAL: 3, REVIEW_REQUIRED: 12 });
+  assert.deepStrictEqual(auditCounts, { VERIFIED: 505, PARTIAL: 3, REVIEW_REQUIRED: 12 });
 
   // Dynamic DOB & Age precision check
   assert.strictEqual(calculateAgeFromDob('1988-11-05', new Date('2026-11-04T00:00:00Z')), 37);

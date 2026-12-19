@@ -140,25 +140,13 @@ export function canFranchiseBid(
   }
 
   const {
-    reqs,
     counts,
     totalMandatoryGaps,
     missingRoleLabels,
     doesRoleFillGap
   } = getMandatoryRoleGaps(franchise.code, franchise.squad, config);
 
-  if (
-    !options?.allowEmergencyOverflowWK &&
-    player.role === 'Wicketkeeper Batter' &&
-    counts.wicketkeepers >= reqs.maxPreferredWicketkeepers
-  ) {
-    return {
-      allowed: false,
-      reason: `Wicketkeeper quota complete (${counts.wicketkeepers}/${reqs.maxPreferredWicketkeepers}). Reserve remaining slots for batters, all-rounders, and bowlers.`
-    };
-  }
-
-  if (!options?.skipRoleReservation && totalMandatoryGaps > 0) {
+  if (!franchise.isHuman && !options?.skipRoleReservation && totalMandatoryGaps > 0) {
     const slotsRemainingInMaxAfter = Math.max(0, config.maxSquadSize - (counts.totalPlayers + 1));
     const gapsRemainingAfter = totalMandatoryGaps - (doesRoleFillGap(player.role) ? 1 : 0);
     if (slotsRemainingInMaxAfter < gapsRemainingAfter) {

@@ -83,7 +83,11 @@ export function SetupView({ onStartAuction, isSubmitting, catalogSummary }: Setu
           </p>
         </div>
         <p className="font-mono text-xs font-semibold text-amber-300 tabular-nums shrink-0">
-          ₹120.00 Cr Purse · 24–25 Squad · 3 WK & Balanced Mix · Max 8 Overseas
+          {formatLakhs(config.startingPurseLakhs)} Purse ·{' '}
+          {config.minSquadSize === config.maxSquadSize
+            ? config.minSquadSize
+            : `${config.minSquadSize}–${config.maxSquadSize}`}{' '}
+          Squad · 3+ WK & Balanced Mix · Max {config.maxOverseas} Overseas
         </p>
       </section>
 

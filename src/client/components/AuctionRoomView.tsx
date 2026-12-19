@@ -648,7 +648,7 @@ export function AuctionRoomView({
                     Overseas {userFranchise.analysis.overseasCount}/{auctionState.config.maxOverseas}
                   </p>
                   <p className="mt-1 font-mono text-[11px] text-slate-300 tabular-nums">
-                    WK {userRoleGaps.counts.wicketkeepers}/{userRoleGaps.reqs.targetWicketkeepers} ·
+                    WK {userRoleGaps.counts.wicketkeepers}/{userRoleGaps.reqs.minWicketkeepers}+ ·
                     Bat {userRoleGaps.counts.batters}/{userRoleGaps.reqs.minBatters} ·
                     AR {userRoleGaps.counts.allRounders}/{userRoleGaps.reqs.minAllRounders} ·
                     Bowl {userRoleGaps.counts.specialistBowlers}/{userRoleGaps.reqs.minSpecialistBowlers}
@@ -1389,7 +1389,7 @@ export function AuctionRoomView({
                     userRoleGaps.wkGap === 0 ? 'text-emerald-400' : 'text-amber-300'
                   }`}
                 >
-                  {userRoleGaps.counts.wicketkeepers}/{userRoleGaps.reqs.targetWicketkeepers}
+                  {userRoleGaps.counts.wicketkeepers}/{userRoleGaps.reqs.minWicketkeepers}+
                 </span>
               </div>
               <div className="flex justify-between">
@@ -1450,7 +1450,9 @@ export function AuctionRoomView({
               </div>
             </div>
 
-            {userRoleGaps.totalMandatoryGaps > 0 && slotsLeftInMax <= userRoleGaps.totalMandatoryGaps + 1 && (
+            {!userFranchise.isHuman &&
+              userRoleGaps.totalMandatoryGaps > 0 &&
+              slotsLeftInMax <= userRoleGaps.totalMandatoryGaps + 1 && (
               <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 leading-snug">
                 <strong className="font-semibold text-amber-300">Slot Lock Active:</strong>{' '}
                 {userRoleGaps.totalMandatoryGaps} of {slotsLeftInMax} remaining slot

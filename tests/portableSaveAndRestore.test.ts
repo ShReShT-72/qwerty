@@ -15,6 +15,7 @@ import type {
 import {
   PLAYER_BY_ID,
   PLAYER_PROFILES,
+  SET_ORDER,
   getHistoricalCatalogCandidates,
   normalizePlayerName
 } from '../src/data/players.ts';
@@ -1183,8 +1184,67 @@ async function main(): Promise<void> {
         return old519Cand.idByNormName.get(normalizePlayerName(curProfile.name)) ?? currentId;
       };
 
+      const sanitizeSaveForPrePrasadCatalog = (source: PortableGameSaveFile): PortableGameSaveFile => {
+        let current = structuredClone(source);
+        const futureIds = [
+          'p_sdnv_prasad',
+          'p_blessing_muzarabani',
+          'p_james_coles',
+          'p_keshav_maharaj'
+        ];
+        const futureIdSet = new Set(futureIds);
+        for (const futureId of futureIds) {
+          const isDrafted =
+            Boolean(current.auction?.soldPlayers.some((s) => s.player.id === futureId)) ||
+            current.auction?.currentPlayer?.id === futureId ||
+            Object.values(current.auction?.franchises ?? {}).some((t) =>
+              t.squad.some((p) => p.playerId === futureId)
+            ) ||
+            Object.values(current.season?.franchises ?? {}).some((t) =>
+              t.squad.some((p) => p.playerId === futureId)
+            );
+          if (!isDrafted) {
+            if (current.auction) {
+              current.auction.unsoldPlayerIds = current.auction.unsoldPlayerIds.filter((id) => id !== futureId);
+              current.auction.activityFeed = current.auction.activityFeed.filter((e) => e.playerId !== futureId);
+            }
+            if (current.season) {
+              current.season.unsoldPoolIds = current.season.unsoldPoolIds.filter((id) => id !== futureId);
+            }
+            continue;
+          }
+          const futureProfile = PLAYER_BY_ID[futureId];
+          const unsoldCandidates = current.season?.unsoldPoolIds ?? current.auction?.unsoldPlayerIds ?? [];
+          const subId =
+            unsoldCandidates.find(
+              (id) =>
+                !futureIdSet.has(id) &&
+                PLAYER_BY_ID[id]?.role === futureProfile?.role &&
+                PLAYER_BY_ID[id]?.isOverseas === futureProfile?.isOverseas
+            ) ??
+            unsoldCandidates.find(
+              (id) => !futureIdSet.has(id) && PLAYER_BY_ID[id]?.isOverseas === futureProfile?.isOverseas
+            ) ??
+            unsoldCandidates.find((id) => !futureIdSet.has(id));
+          assert.ok(subId && PLAYER_BY_ID[subId], `Expected fallback unsold player to substitute ${futureId}`);
+          const subProfile = PLAYER_BY_ID[subId];
+          let swapJson = JSON.stringify(current).replaceAll(`"${futureId}"`, `"${subId}"`);
+          if (futureProfile) {
+            swapJson = swapJson.replaceAll(JSON.stringify(futureProfile.name), JSON.stringify(subProfile.name));
+          }
+          current = JSON.parse(swapJson) as PortableGameSaveFile;
+          if (current.auction) {
+            current.auction.unsoldPlayerIds = current.auction.unsoldPlayerIds.filter((id) => id !== subId);
+          }
+          if (current.season) {
+            current.season.unsoldPoolIds = current.season.unsoldPoolIds.filter((id) => id !== subId);
+          }
+        }
+        return current;
+      };
+
       // Pick a base completed-match save with live/completed innings, preparation, Impact Player & derivedStats
-      const baseFor519 = structuredClone(save9.save);
+      const baseFor519 = sanitizeSaveForPrePrasadCatalog(save9.save);
       // Ensure at least one player in fixtures[0] is a shifted cat_### player (and place Rishad Hossain on CSK squad + XI + Impact sub + batting card)
       const cskSquad = baseFor519.season!.franchises.CSK.squad;
       const miSquad = baseFor519.season!.franchises.MI.squad;
@@ -1445,7 +1505,7 @@ async function main(): Promise<void> {
         playerCatalog: {
           catalogVersion: PORTABLE_CATALOG_VERSION,
           totalPlayers: PLAYER_PROFILES.length,
-          totalSets: 46,
+          totalSets: SET_ORDER.length,
           setOrder: save1.save.playerCatalog.setOrder,
           playerIds: save1.save.playerCatalog.playerIds
         },
@@ -1510,7 +1570,7 @@ async function main(): Promise<void> {
       assert.ok(old518Cand, 'Expected historical 518p-46s candidate containing Mitchell Marsh and Liam Livingstone');
       const marshOldId = old518Cand.idByNormName.get('mitchell marsh')!;
       const livingstone518Id = old518Cand.idByNormName.get('liam livingstone')!;
-      const old518Save = structuredClone(save9.save);
+      const old518Save = sanitizeSaveForPrePrasadCatalog(save9.save);
       const toOld518Id = (currentId: string): string => {
         const curProfile = PLAYER_BY_ID[currentId];
         if (!curProfile) return currentId;
@@ -1665,7 +1725,7 @@ async function main(): Promise<void> {
       );
       assert.ok(old517Cand, 'Expected historical 517p-46s candidate containing Liam Livingstone');
       const livingstoneOldId = old517Cand.idByNormName.get('liam livingstone')!;
-      const old517Save = structuredClone(save9.save);
+      const old517Save = sanitizeSaveForPrePrasadCatalog(save9.save);
       const toOld517Id = (currentId: string): string => {
         const curProfile = PLAYER_BY_ID[currentId];
         if (!curProfile) return currentId;

@@ -139,7 +139,7 @@ export function getSquadCompositionRequirements(
   return {
     minWicketkeepers: targetWicketkeepers,
     targetWicketkeepers,
-    maxPreferredWicketkeepers: targetWicketkeepers,
+    maxPreferredWicketkeepers: Math.max(targetWicketkeepers + 2, Math.round(5 * scale)),
     minBatters,
     targetBatters: Math.max(minBatters, Math.round(6 * scale)),
     maxPreferredBatters: Math.max(minBatters + 1, Math.round(7 * scale)),
@@ -284,7 +284,7 @@ export function analyzeSquad(
       `Needs ${reqs.minWicketkeepers - wicketkeepers} more wicketkeeper${reqs.minWicketkeepers - wicketkeepers > 1 ? 's' : ''} (${wicketkeepers}/${reqs.minWicketkeepers})`
     );
   } else {
-    strengths.push('3 wicketkeepers secured');
+    strengths.push(`${wicketkeepers} wicketkeepers secured`);
   }
 
   if (batters < reqs.minBatters) {

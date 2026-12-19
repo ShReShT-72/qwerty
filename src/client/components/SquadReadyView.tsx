@@ -234,7 +234,7 @@ export function SquadReadyView({
 
                 <div className="mt-2.5 space-y-1 text-[11px] text-slate-400">
                   <p className="font-mono tabular-nums text-slate-300">
-                    WK {rc.wicketkeepers}/{reqs.targetWicketkeepers} · Bat {rc.batters} · AR{' '}
+                    WK {rc.wicketkeepers}/{reqs.minWicketkeepers}+ · Bat {rc.batters} · AR{' '}
                     {rc.allRounders} · Pace {rc.purePaceBowlers} · Spin {rc.pureSpinBowlers}
                   </p>
                   <p className="truncate text-emerald-400/90">
@@ -298,7 +298,7 @@ export function SquadReadyView({
                 <div className="flex justify-between">
                   <span>Wicketkeepers</span>
                   <span className="font-mono text-white tabular-nums">
-                    {selectedCounts.wicketkeepers}/{selectedReqs.targetWicketkeepers}
+                    {selectedCounts.wicketkeepers}/{selectedReqs.minWicketkeepers}+
                   </span>
                 </div>
                 <div className="flex justify-between">

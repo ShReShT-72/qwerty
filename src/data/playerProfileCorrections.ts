@@ -1025,7 +1025,7 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
     }
   },
   "cat_107": {
-    "role": "Wicketkeeper Batter",
+    "role": "Batter",
     "battingStyle": "Right-hand bat",
     "bowlingStyle": "Right-arm offbreak",
     "age": 28,

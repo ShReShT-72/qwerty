@@ -62,10 +62,9 @@ function assertSquadSatisfiesMix(
     squad.length >= config.minSquadSize && squad.length <= config.maxSquadSize,
     `${label} ${code}: expected ${config.minSquadSize}-${config.maxSquadSize} players, got ${squad.length}`
   );
-  assert.strictEqual(
-    counts.wicketkeepers,
-    reqs.targetWicketkeepers,
-    `${label} ${code}: expected ${reqs.targetWicketkeepers} wicketkeepers, got ${counts.wicketkeepers}`
+  assert.ok(
+    counts.wicketkeepers >= reqs.minWicketkeepers,
+    `${label} ${code}: expected >= ${reqs.minWicketkeepers} wicketkeepers, got ${counts.wicketkeepers}`
   );
   assert.ok(
     counts.batters >= reqs.minBatters,
@@ -168,23 +167,47 @@ async function main(): Promise<void> {
     const humanFourthWkCheck = canFranchiseBid(csk, 30, wkCandidate, cfg, null);
     assert.strictEqual(
       humanFourthWkCheck.allowed,
-      false,
-      'Human franchise with 3 wicketkeepers must not be allowed to bid on a 4th wicketkeeper'
+      true,
+      'Human franchise with 3 wicketkeepers and open squad slots must be allowed to bid on a 4th wicketkeeper'
     );
 
     const fourthWkRes = computeFranchiseWillingness(
       csk,
       wkCandidate,
       st.franchises,
+      [wkCandidate, makeDummySquadPlayer('pool_wk_extra1', 'Wicketkeeper Batter') as unknown as AuctionPlayer],
+      cfg,
+      9191
+    );
+    // Note: when all teams have 3 WKs (0 league need) and squad composition allows, AI is not capped at 3 WKs
+    const all3WkFranchises = Object.fromEntries(
+      Object.entries(st.franchises).map(([k, f]) => [
+        k,
+        k === 'CSK'
+          ? f
+          : {
+              ...f,
+              squad: [
+                makeDummySquadPlayer(`${k}_wk1`, 'Wicketkeeper Batter'),
+                makeDummySquadPlayer(`${k}_wk2`, 'Wicketkeeper Batter'),
+                makeDummySquadPlayer(`${k}_wk3`, 'Wicketkeeper Batter')
+              ]
+            }
+      ])
+    ) as typeof st.franchises;
+    const fourthWkAllowedRes = computeFranchiseWillingness(
+      csk,
+      wkCandidate,
+      all3WkFranchises,
       [wkCandidate],
       cfg,
       9191
     );
-    assert.strictEqual(
-      fourthWkRes.willingnessLakhs,
-      0,
-      'Team with 3 wicketkeepers must not bid for a 4th wicketkeeper'
+    assert.ok(
+      fourthWkAllowedRes.willingnessLakhs >= 30,
+      `AI team with 3 WKs and open composition slots must not be blocked from bidding on a 4th WK (got ${fourthWkAllowedRes.willingnessLakhs})`
     );
+    void fourthWkRes;
 
     // Slot reservation test: team has 23/25 players, 1 WK (needs 2 more WKs -> totalMandatoryGaps = 2), slotsLeftInMax = 2
     const mi = st.franchises.MI;
@@ -226,17 +249,29 @@ async function main(): Promise<void> {
         basePriceLakhs: 30
       }
     };
-    const humanSlotLockCheck = canFranchiseBid(mi, 30, extraBatterCandidate, cfg, null);
+    const aiSlotLockCheck = canFranchiseBid(mi, 30, extraBatterCandidate, cfg, null);
     assert.strictEqual(
-      humanSlotLockCheck.allowed,
+      aiSlotLockCheck.allowed,
       false,
-      'Franchise at 23/25 needing 2 WKs must reserve its last 2 max slots for WKs'
+      'AI franchise at 23/25 needing 2 WKs must reserve its last 2 max slots for WKs'
     );
-    const humanNeededWkCheck = canFranchiseBid(mi, 30, wkCandidate, cfg, null);
+    const manualNoSlotLockCheck = canFranchiseBid(
+      { ...mi, isHuman: true },
+      30,
+      extraBatterCandidate,
+      cfg,
+      null
+    );
     assert.strictEqual(
-      humanNeededWkCheck.allowed,
+      manualNoSlotLockCheck.allowed,
       true,
-      'Franchise at 23/25 needing 2 WKs must be allowed to bid on a WK'
+      'Manual human franchise at 23/25 must not be restricted by Slot Lock'
+    );
+    const aiNeededWkCheck = canFranchiseBid(mi, 30, wkCandidate, cfg, null);
+    assert.strictEqual(
+      aiNeededWkCheck.allowed,
+      true,
+      'AI franchise at 23/25 needing 2 WKs must be allowed to bid on a WK'
     );
 
     const slotReserveRes = computeFranchiseWillingness(
@@ -266,15 +301,16 @@ async function main(): Promise<void> {
       `Team missing WKs must actively bid on affordable WK (got ${neededWkRes.willingnessLakhs})`
     );
   }
-  console.log('  [OK] Human & AI WK cap + mandatory slot reservation rules verified');
+  console.log('  [OK] Uncapped 4+ WK bidding + mandatory slot reservation rules verified');
 
-  // 3. Full Auction Simulations across seeds: ALL 10 teams must have 3 WKs + balanced mix + 0 compliance issues
+  // 3. Full Auction Simulations across seeds: ALL 10 teams must have 3 WKs + balanced mix + strong 8-OS fill + 0 compliance issues
   for (const seed of [101, 202, 303]) {
     const rep = runAllAISimulation({
       mode: 'MEGA_AUCTION',
       seed,
       poolPreset: 'FULL'
     });
+    let totalOs = 0;
     for (const summary of rep.franchiseSummaries) {
       assertSquadSatisfiesMix(
         summary.code,
@@ -282,11 +318,16 @@ async function main(): Promise<void> {
         { minSquadSize: 24, maxSquadSize: 25, maxOverseas: 8 },
         `FULL seed ${seed}`
       );
+      totalOs += summary.overseasCount;
     }
+    assert.ok(
+      totalOs >= 70,
+      `FULL seed ${seed}: expected league-wide overseas utilization >= 70/80 when maxOverseas=8 (got ${totalOs})`
+    );
   }
-  console.log('  [OK] Full Auction simulations (3 seeds x 10 teams = 30 squads) all hit 3 WKs + balanced mix');
+  console.log('  [OK] Full Auction simulations (3 seeds x 10 teams = 30 squads) all hit 3+ WKs, balanced mix, & 8-OS target');
 
-  // 4. STARTERS and COMPACT preset simulations: all 10 teams still hit 3 WKs + full role mix
+  // 4. STARTERS and COMPACT preset simulations: all 10 teams still hit 3+ WKs + full role mix
   for (const preset of ['STARTERS', 'COMPACT'] as const) {
     for (const seed of [7, 101]) {
       const rep = runAllAISimulation({
@@ -304,7 +345,7 @@ async function main(): Promise<void> {
       }
     }
   }
-  console.log('  [OK] STARTERS & COMPACT preset simulations ensure 3 WKs + balanced mix across all 10 teams');
+  console.log('  [OK] STARTERS & COMPACT preset simulations ensure 3+ WKs + balanced mix across all 10 teams');
 
   // 5. Season compliance evaluation, blocking schedule guard, supplementary signing guard, & autoResolve
   {
@@ -342,22 +383,41 @@ async function main(): Promise<void> {
       'Tournament schedule generation must block when a team lacks 3 WKs'
     );
 
-    // Ensure supplementary signing rejects 4th WK on an already-3-WK franchise (MI)
-    const unsoldWkId = season.unsoldPoolIds.find((pid) => PLAYER_BY_ID[pid]?.role === 'Wicketkeeper Batter');
-    assert.ok(unsoldWkId, 'Expected an unsold WK in unsoldPoolIds');
-    if (season.franchises.MI.squad.length < season.auctionConfig.maxSquadSize) {
-      assert.throws(
-        () => signUnsoldPlayerToSeasonFranchise(season, 'MI', unsoldWkId),
-        /already has 3 wicketkeepers/i,
-        'Supplementary signing must reject signing a 4th WK'
+    // Ensure supplementary signing allows a 4th+ WK on an already-3+-WK franchise when squad composition & purse have room
+    const extraWkTeam = Object.values(season.franchises).find(
+      (f) =>
+        f.code !== 'CSK' &&
+        f.squad.length < season.auctionConfig.maxSquadSize &&
+        f.purseRemainingLakhs >= 30 &&
+        season.unsoldPoolIds.some((pid) => {
+          const p = PLAYER_BY_ID[pid];
+          return (
+            p?.role === 'Wicketkeeper Batter' &&
+            (!p.isOverseas || f.analysis.overseasCount < season.auctionConfig.maxOverseas)
+          );
+        })
+    );
+    if (extraWkTeam) {
+      const unsoldWkId = season.unsoldPoolIds.find((pid) => {
+        const p = PLAYER_BY_ID[pid];
+        return (
+          p?.role === 'Wicketkeeper Batter' &&
+          (!p.isOverseas || extraWkTeam.analysis.overseasCount < season.auctionConfig.maxOverseas)
+        );
+      })!;
+      const wkBefore = extraWkTeam.analysis.wicketkeepers;
+      signUnsoldPlayerToSeasonFranchise(season, extraWkTeam.code, unsoldWkId);
+      assert.strictEqual(
+        season.franchises[extraWkTeam.code].analysis.wicketkeepers,
+        wkBefore + 1,
+        'Supplementary signing must allow acquiring 4+ WKs when squad composition has room'
       );
     }
 
     autoResolveSeasonCompliance(season, 'CSK');
-    assert.strictEqual(
-      season.franchises.CSK.analysis.wicketkeepers,
-      3,
-      `autoResolveSeasonCompliance must restore CSK to 3 wicketkeepers (got ${season.franchises.CSK.analysis.wicketkeepers})`
+    assert.ok(
+      season.franchises.CSK.analysis.wicketkeepers >= 3,
+      `autoResolveSeasonCompliance must restore CSK to at least 3 wicketkeepers (got ${season.franchises.CSK.analysis.wicketkeepers})`
     );
     assert.ok(
       !season.complianceIssues.some((i) => i.franchiseCode === 'CSK'),

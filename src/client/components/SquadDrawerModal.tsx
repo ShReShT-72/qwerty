@@ -116,7 +116,7 @@ export function SquadDrawerModal({
                 <div className="flex justify-between text-slate-300">
                   <span>Wicketkeepers</span>
                   <span className="font-mono text-white tabular-nums">
-                    {roleCounts.wicketkeepers}/{reqs.targetWicketkeepers}
+                    {roleCounts.wicketkeepers}/{reqs.minWicketkeepers}+
                   </span>
                 </div>
                 <div className="flex justify-between text-slate-300">

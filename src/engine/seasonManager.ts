@@ -372,18 +372,12 @@ export function signUnsoldPlayerToSeasonFranchise(
   }
 
   const {
-    reqs,
     counts,
     totalMandatoryGaps,
     missingRoleLabels,
     doesRoleFillGap
   } = getMandatoryRoleGaps(team.code, team.squad, season.auctionConfig);
-  if (profile.role === 'Wicketkeeper Batter' && counts.wicketkeepers >= reqs.maxPreferredWicketkeepers) {
-    throw new Error(
-      `${team.code} already has ${counts.wicketkeepers} wicketkeepers (${reqs.maxPreferredWicketkeepers} required).`
-    );
-  }
-  if (totalMandatoryGaps > 0) {
+  if (!team.isHuman && totalMandatoryGaps > 0) {
     const slotsRemainingInMaxAfter = Math.max(
       0,
       season.auctionConfig.maxSquadSize - (counts.totalPlayers + 1)
@@ -462,11 +456,16 @@ export function autoResolveSeasonCompliance(
       return team.purseRemainingLakhs >= 30;
     });
     if (candidates.length === 0) return undefined;
+    const wantsOverseas = team.analysis.overseasCount < season.auctionConfig.maxOverseas;
     candidates.sort((idA, idB) => {
       const a = PLAYER_BY_ID[idA]!;
       const b = PLAYER_BY_ID[idB]!;
-      if (a.isOverseas !== b.isOverseas) return a.isOverseas ? 1 : -1;
-      return a.defaultBasePriceLakhs - b.defaultBasePriceLakhs;
+      const priceDiff = a.defaultBasePriceLakhs - b.defaultBasePriceLakhs;
+      if (wantsOverseas && priceDiff !== 0) return priceDiff;
+      if (a.isOverseas !== b.isOverseas) {
+        return wantsOverseas ? (a.isOverseas ? -1 : 1) : a.isOverseas ? 1 : -1;
+      }
+      return priceDiff;
     });
     return candidates[0];
   };
