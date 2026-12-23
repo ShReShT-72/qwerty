@@ -411,6 +411,8 @@ export interface SavedAuctionMeta {
   createdAt: string;
 }
 
+export type AuctionSimulationMode = 'CURRENT_SET' | 'REST_OF_AUCTION';
+
 export interface SimulationRequest {
   mode: AuctionMode;
   seed: number;
@@ -510,6 +512,9 @@ export interface MatchResultSummary {
   isTie: boolean;
   isNoResult: boolean;
   superOverPlayed?: boolean;
+  superOverCount?: number;
+  regulationScoreText?: string;
+  superOverSummaryText?: string;
   marginText: string;
   homeScoreText: string;
   awayScoreText: string;
@@ -600,6 +605,7 @@ export type LiveMatchPhase =
   | 'WAITING_BOWLER'
   | 'WAITING_IMPACT_PLAYER'
   | 'INNINGS_BREAK'
+  | 'SUPER_OVER_BREAK'
   | 'COMPLETED';
 
 export interface BatterInningsEntry {
@@ -739,6 +745,36 @@ export interface PendingMatchDecision {
   dismissedPlayerId?: string;
   dismissalText?: string;
   overNumber?: number;
+  isSuperOver?: boolean;
+  superOverNumber?: number;
+}
+
+export interface SuperOverRound {
+  roundNumber: number;
+  firstBattingFranchise: FranchiseCode;
+  secondBattingFranchise: FranchiseCode;
+  currentInningsIndex: 0 | 1;
+  innings: [InningsScorecard, InningsScorecard | null];
+  nominatedBatters: {
+    first: string[];
+    second: string[];
+  };
+  designatedBowlers: {
+    first: string | null;
+    second: string | null;
+  };
+  isTied: boolean;
+  winner: FranchiseCode | null;
+}
+
+export interface SuperOverState {
+  currentRoundNumber: number;
+  rounds: SuperOverRound[];
+  regulationHomeScoreText: string;
+  regulationAwayScoreText: string;
+  regulationRuns: number;
+  winner: FranchiseCode | null;
+  loser: FranchiseCode | null;
 }
 
 export interface LiveMatchState {
@@ -753,6 +789,7 @@ export interface LiveMatchState {
   phase: LiveMatchPhase;
   currentInningsIndex: 0 | 1;
   innings: [InningsScorecard, InningsScorecard | null];
+  superOver?: SuperOverState | null;
   impactSubUsed: {
     home: ImpactSubstitutionRecord | null;
     away: ImpactSubstitutionRecord | null;
@@ -1090,6 +1127,22 @@ export interface PortableSavePreview {
     existingAuctionName: string | null;
     seasonExists: boolean;
     existingSeasonName: string | null;
+  };
+  verificationSummary?: {
+    auctionCompleted: boolean | null;
+    soldPlayersCount: number | null;
+    totalOwnedPlayersCount: number;
+    franchiseSquadCounts: Array<{ code: FranchiseCode; squadCount: number }>;
+    standingsSummary: Array<{
+      code: FranchiseCode;
+      played: number;
+      points: number;
+      nrr: number;
+    }> | null;
+    orangeCap: { playerName: string; teamCode: FranchiseCode; runs: number } | null;
+    purpleCap: { playerName: string; teamCode: FranchiseCode; wickets: number } | null;
+    pendingDecisionType: string | null;
+    pendingDecisionTeam: FranchiseCode | null;
   };
 }
 

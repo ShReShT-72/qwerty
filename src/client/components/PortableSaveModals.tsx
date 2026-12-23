@@ -30,7 +30,7 @@ import {
 } from '../portableSaveClient.ts';
 
 interface SaveGameButtonProps {
-  onClick: () => void | Promise<void>;
+  onClick: () => void | boolean | Promise<void | boolean>;
   busy?: boolean;
   label?: string;
   variant?: 'default' | 'primary' | 'compact';
@@ -63,6 +63,137 @@ export function SaveGameButton({
       <Save className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
       <span>{busy ? 'SAVING...' : label}</span>
     </button>
+  );
+}
+
+export function RestoreVerificationChecklist({ preview }: { preview: PortableSavePreview }) {
+  const vs = preview.verificationSummary;
+  if (!vs) return null;
+
+  const hasStandings = Boolean(vs.standingsSummary && vs.standingsSummary.length > 0);
+  const completedCount = preview.seasonSummary?.completedMatches ?? 0;
+  const totalCount = preview.seasonSummary?.totalMatches ?? 0;
+  const formatNrr = (nrr: number) => `${nrr >= 0 ? '+' : ''}${nrr.toFixed(3)}`;
+
+  return (
+    <div
+      data-testid="restore-verification-checklist"
+      className="rounded-xl border border-emerald-400/25 bg-[#050811] p-4 space-y-3 text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-2">
+        <div className="flex items-center gap-1.5 text-emerald-300 font-bold">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>Restore Verification Checklist</span>
+        </div>
+        <span className="text-[11px] text-slate-400">Read-only snapshot summary</span>
+      </div>
+
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-[11px]">
+        <div className="rounded-lg border border-white/[0.06] bg-[#0B111E] px-3 py-2 flex items-center justify-between gap-2">
+          <span className="text-slate-400">Auction Status</span>
+          <span className="font-mono font-semibold text-white">
+            {vs.auctionCompleted === null
+              ? 'Not included'
+              : vs.auctionCompleted
+                ? `Completed (${vs.soldPlayersCount ?? 0} sold)`
+                : `In Progress (${vs.soldPlayersCount ?? 0} sold)`}
+          </span>
+        </div>
+
+        <div className="rounded-lg border border-white/[0.06] bg-[#0B111E] px-3 py-2 flex items-center justify-between gap-2">
+          <span className="text-slate-400">Owned Players</span>
+          <span className="font-mono font-semibold text-white tabular-nums">
+            {vs.totalOwnedPlayersCount} across {vs.franchiseSquadCounts.length} teams
+          </span>
+        </div>
+
+        {preview.seasonSummary && (
+          <div className="rounded-lg border border-white/[0.06] bg-[#0B111E] px-3 py-2 flex items-center justify-between gap-2">
+            <span className="text-slate-400">Completed Matches</span>
+            <span className="font-mono font-semibold text-emerald-300 tabular-nums">
+              {completedCount}/{totalCount}
+            </span>
+          </div>
+        )}
+
+        <div className="rounded-lg border border-white/[0.06] bg-[#0B111E] px-3 py-2 flex items-center justify-between gap-2">
+          <span className="text-slate-400">Orange Cap</span>
+          <span className="font-mono font-semibold text-amber-300 truncate">
+            {vs.orangeCap
+              ? `${vs.orangeCap.playerName} (${vs.orangeCap.teamCode}, ${vs.orangeCap.runs}r)`
+              : 'No batting stats yet'}
+          </span>
+        </div>
+
+        <div className="rounded-lg border border-white/[0.06] bg-[#0B111E] px-3 py-2 flex items-center justify-between gap-2">
+          <span className="text-slate-400">Purple Cap</span>
+          <span className="font-mono font-semibold text-sky-300 truncate">
+            {vs.purpleCap
+              ? `${vs.purpleCap.playerName} (${vs.purpleCap.teamCode}, ${vs.purpleCap.wickets}w)`
+              : 'No bowling stats yet'}
+          </span>
+        </div>
+
+        {(vs.pendingDecisionType || preview.liveMatchSummary?.pendingDecisionType) && (
+          <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 flex items-center justify-between gap-2">
+            <span className="text-amber-200">Pending Decision</span>
+            <span className="font-mono font-bold text-amber-100 truncate">
+              {vs.pendingDecisionType ?? preview.liveMatchSummary?.pendingDecisionType}
+              {vs.pendingDecisionTeam ? ` (${vs.pendingDecisionTeam})` : ''}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Franchise Squad Counts */}
+      <div className="space-y-1.5">
+        <p className="text-[11px] font-semibold text-slate-300">Franchise Squad Counts</p>
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+          {vs.franchiseSquadCounts.map((team) => (
+            <div
+              key={team.code}
+              className="flex items-center justify-between rounded border border-white/[0.06] bg-[#0B111E] px-2 py-1 font-mono text-[11px] tabular-nums"
+            >
+              <span className="text-slate-300">{team.code}</span>
+              <span className="font-bold text-white">{team.squadCount}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Standings & NRR */}
+      {hasStandings && vs.standingsSummary && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-semibold text-slate-300">Standings & NRR</p>
+          <div className="overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0B111E]">
+            <table className="w-full text-left font-mono text-[11px] tabular-nums">
+              <thead className="border-b border-white/[0.08] text-slate-400">
+                <tr>
+                  <th className="px-2.5 py-1.5 font-semibold">#</th>
+                  <th className="px-2.5 py-1.5 font-semibold">Team</th>
+                  <th className="px-2.5 py-1.5 font-semibold text-right">P</th>
+                  <th className="px-2.5 py-1.5 font-semibold text-right">Pts</th>
+                  <th className="px-2.5 py-1.5 font-semibold text-right">NRR</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.04]">
+                {vs.standingsSummary.map((row, idx) => (
+                  <tr key={row.code}>
+                    <td className="px-2.5 py-1 text-slate-400">{idx + 1}</td>
+                    <td className="px-2.5 py-1 font-bold text-white">{row.code}</td>
+                    <td className="px-2.5 py-1 text-right text-slate-300">{row.played}</td>
+                    <td className="px-2.5 py-1 text-right font-semibold text-emerald-300">
+                      {row.points}
+                    </td>
+                    <td className="px-2.5 py-1 text-right text-slate-200">{formatNrr(row.nrr)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -351,6 +482,8 @@ export function RestoreGameModal({
                   )}
                 </div>
 
+                <RestoreVerificationChecklist preview={preview} />
+
                 {/* Existing Game Conflict Notice */}
                 {hasExistingConflict && (
                   <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-100 space-y-1">
@@ -477,8 +610,8 @@ interface NewGameModalProps {
   onClose: () => void;
   onStartFresh: () => void;
   onOpenRestoreModal: () => void;
-  onDeleteAuction: (id: string) => Promise<void>;
-  onDeleteSeason: (id: string) => Promise<void>;
+  onDeleteAuction: (id: string) => Promise<boolean | void>;
+  onDeleteSeason: (id: string) => Promise<boolean | void>;
 }
 
 export function NewGameModal({
@@ -492,7 +625,35 @@ export function NewGameModal({
   onDeleteSeason
 }: NewGameModalProps) {
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [showDeleteSection, setShowDeleteSection] = useState(false);
+
+  const handleConfirmDelete = async (
+    key: string,
+    label: string,
+    action: () => Promise<boolean | void>
+  ) => {
+    if (deletingKey !== null) return;
+    setDeleteError(null);
+    setDeletingKey(key);
+    try {
+      const ok = await action();
+      if (ok === false) {
+        setDeleteError(`Unable to delete "${label}". The saved game was not removed.`);
+        return;
+      }
+      setConfirmKey(null);
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error
+          ? `Unable to delete "${label}" (${err.message}).`
+          : `Unable to delete "${label}".`
+      );
+    } finally {
+      setDeletingKey(null);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -604,6 +765,11 @@ export function NewGameModal({
 
             {showDeleteSection && (
               <div className="border-t border-white/[0.08] p-4 space-y-3 text-xs">
+                {deleteError && (
+                  <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                    {deleteError}
+                  </div>
+                )}
                 {totalSaved === 0 ? (
                   <p className="text-slate-400 text-center py-2">No saved games on the server.</p>
                 ) : (
@@ -628,18 +794,21 @@ export function NewGameModal({
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setConfirmKey(null);
-                                  void onDeleteSeason(s.id);
-                                }}
-                                className="rounded bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                                disabled={deletingKey === key}
+                                onClick={() =>
+                                  void handleConfirmDelete(key, s.tournamentName, () =>
+                                    onDeleteSeason(s.id)
+                                  )
+                                }
+                                className="rounded bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50 cursor-pointer"
                               >
-                                Confirm Delete
+                                {deletingKey === key ? 'Deleting...' : 'Confirm Delete'}
                               </button>
                               <button
                                 type="button"
+                                disabled={deletingKey === key}
                                 onClick={() => setConfirmKey(null)}
-                                className="px-1.5 text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                                className="px-1.5 text-[11px] text-slate-400 hover:text-white disabled:opacity-50 cursor-pointer"
                               >
                                 Cancel
                               </button>
@@ -677,18 +846,21 @@ export function NewGameModal({
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setConfirmKey(null);
-                                  void onDeleteAuction(a.id);
-                                }}
-                                className="rounded bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                                disabled={deletingKey === key}
+                                onClick={() =>
+                                  void handleConfirmDelete(key, a.auctionName, () =>
+                                    onDeleteAuction(a.id)
+                                  )
+                                }
+                                className="rounded bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50 cursor-pointer"
                               >
-                                Confirm Delete
+                                {deletingKey === key ? 'Deleting...' : 'Confirm Delete'}
                               </button>
                               <button
                                 type="button"
+                                disabled={deletingKey === key}
                                 onClick={() => setConfirmKey(null)}
-                                className="px-1.5 text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                                className="px-1.5 text-[11px] text-slate-400 hover:text-white disabled:opacity-50 cursor-pointer"
                               >
                                 Cancel
                               </button>
@@ -724,7 +896,7 @@ interface SaveHistoryModalProps {
   lastSavedAt: string | null;
   lastSavedFilename: string | null;
   onClose: () => void;
-  onTriggerSaveNow: () => Promise<void>;
+  onTriggerSaveNow: () => Promise<void | boolean>;
   onRedownloadEntry: (entry: PortableSaveSessionHistoryEntry) => void;
 }
 

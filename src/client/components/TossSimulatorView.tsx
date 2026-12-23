@@ -30,7 +30,7 @@ interface TossSimulatorViewProps {
   onEditPlayingXI: (franchiseCode?: FranchiseCode) => Promise<void>;
   onProceedToMatchReady: () => void;
   onBackToDashboard: () => void;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   savingPortable?: boolean;
 }
 

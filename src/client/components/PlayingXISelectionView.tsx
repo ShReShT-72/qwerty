@@ -51,7 +51,7 @@ interface PlayingXISelectionViewProps {
   onAutoSuggest: (franchiseCode: FranchiseCode) => Promise<void>;
   onBackToCalendar: () => void;
   onProceedToToss: () => void;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   savingPortable?: boolean;
 }
 

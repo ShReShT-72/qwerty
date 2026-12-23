@@ -6,6 +6,7 @@ import path from 'node:path';
 import type {
   AuctionConfig,
   AuctionMode,
+  AuctionSimulationMode,
   AuctionSpeed,
   AuctionState,
   ControlSettings,
@@ -23,6 +24,7 @@ import { getCatalogPlayersForMode, SET_ORDER } from './src/data/players.ts';
 import { DEFAULT_SIMULATED_CONDITIONS, IPL_VENUES, VENUE_BY_ID } from './src/data/venues.ts';
 import {
   accelerateAuctionWithAI,
+  accelerateCurrentSetWithAI,
   advanceToNextLot,
   applyFranchiseBid,
   applyHumanPassOrWithdraw,
@@ -44,6 +46,7 @@ import {
   configureMatchControlForSeason,
   deleteOrResetPlayedMatchForSeason,
   ensureSeasonSchedule,
+  evaluateSeasonCompliance,
   prepareMatchForSeason,
   reopenMatchSelectionForSeason,
   requestManualImpactWindowForSeason,
@@ -61,18 +64,13 @@ import {
   computePlayerUrgentSalaryCapLakhs
 } from './src/engine/valuation.ts';
 import {
-  deleteAuctionFromDisk,
-  deleteSeasonFromDisk,
-  findSeasonByAuctionId,
+  PersistenceConflictError,
   getPersistenceBackend,
-  listSavedAuctions,
-  listSavedSeasons,
-  loadAuctionFromDisk,
-  loadSeasonFromDisk,
-  saveAuctionToDisk,
-  saveSeasonToDisk,
+  getPersistenceStore,
+  isGcsBucketConfigured,
   validateImportedAuctionPayload,
-  validateImportedSeasonPayload
+  validateImportedSeasonPayload,
+  type SaveEntityOptions
 } from './src/server/persistence.ts';
 import {
   PORTABLE_SAVE_MAX_BYTES,
@@ -86,7 +84,26 @@ import {
 dotenv.config();
 
 const PORT = Number(process.env.PORT) || 3000;
+const SHUTDOWN_TIMEOUT_MS = Number(process.env.SHUTDOWN_TIMEOUT_MS) || 10_000;
 const app = express();
+let isShuttingDown = false;
+let activeHttpServer: ReturnType<typeof app.listen> | null = null;
+let activeViteServer: { close: () => Promise<void> } | null = null;
+let shutdownPromise: Promise<boolean> | null = null;
+
+app.use((req, res, next) => {
+  if (!isShuttingDown) {
+    next();
+    return;
+  }
+  res.setHeader('Connection', 'close');
+  if (req.path === '/api/health') {
+    res.status(503).json({ ok: false, shuttingDown: true });
+    return;
+  }
+  res.status(503).json({ error: 'Server is restarting. Please retry shortly.' });
+});
+
 const standardJsonParser = express.json({ limit: '256kb' });
 app.use((req, res, next) => {
   if (
@@ -101,9 +118,88 @@ app.use((req, res, next) => {
   standardJsonParser(req, res, next);
 });
 
-// In-memory authoritative state cache + per-auction mutex lock for transaction-safe bids
+// Bounded in-memory authoritative state caches + per-entity mutex lock for transaction-safe mutations
+const MAX_CACHED_AUCTIONS = 25;
+const MAX_CACHED_SEASONS = 12;
+const MAX_ACCELERATE_KEYS = 500;
 const activeAuctions = new Map<string, AuctionState>();
+const MAX_DELETED_TOMBSTONES = 500;
 const auctionLocks = new Map<string, Promise<unknown>>();
+const deletedAuctionIds = new Map<string, true>();
+const deletedSeasonIds = new Map<string, true>();
+const auctionCacheEpochs = new Map<string, number>();
+const seasonCacheEpochs = new Map<string, number>();
+const UUID_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function bumpEpoch(map: Map<string, number>, id: string): number {
+  const next = (map.get(id) ?? 0) + 1;
+  setBoundedMapEntry(map, id, next, MAX_DELETED_TOMBSTONES);
+  return next;
+}
+
+function getEpoch(map: Map<string, number>, id: string): number {
+  return map.get(id) ?? 0;
+}
+
+function markAuctionDeleted(auctionId: string): void {
+  bumpEpoch(auctionCacheEpochs, auctionId);
+  setBoundedMapEntry(deletedAuctionIds, auctionId, true, MAX_DELETED_TOMBSTONES);
+  activeAuctions.delete(auctionId);
+  processedAccelerateKeys.delete(auctionId);
+  getPersistenceStore().evictCachedGeneration?.('auction', auctionId);
+}
+
+function clearAuctionDeleted(auctionId: string): void {
+  deletedAuctionIds.delete(auctionId);
+  bumpEpoch(auctionCacheEpochs, auctionId);
+}
+
+function markSeasonDeleted(seasonId: string): void {
+  bumpEpoch(seasonCacheEpochs, seasonId);
+  setBoundedMapEntry(deletedSeasonIds, seasonId, true, MAX_DELETED_TOMBSTONES);
+  activeSeasons.delete(seasonId);
+  getPersistenceStore().evictCachedGeneration?.('season', seasonId);
+}
+
+function clearSeasonDeleted(seasonId: string): void {
+  deletedSeasonIds.delete(seasonId);
+  bumpEpoch(seasonCacheEpochs, seasonId);
+}
+
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  map.set(key, value);
+  while (map.size > maxSize) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
+function getBoundedMapEntry<K, V>(map: Map<K, V>, key: K): V | undefined {
+  const value = map.get(key);
+  if (value === undefined) return undefined;
+  map.delete(key);
+  map.set(key, value);
+  return value;
+}
+
+function getPersistenceErrorStatus(err: unknown, fallbackStatus = 400): number {
+  if (err instanceof PersistenceConflictError) {
+    return 409;
+  }
+  const msg = err instanceof Error ? err.message : '';
+  if (
+    msg.includes('PERSISTENCE_BACKEND') ||
+    msg.includes('Firestore') ||
+    msg.includes('GCS_BUCKET')
+  ) {
+    return 500;
+  }
+  return fallbackStatus;
+}
 
 function withAuctionLock<T>(auctionId: string, fn: () => Promise<T>): Promise<T> {
   const prev = auctionLocks.get(auctionId) ?? Promise.resolve();
@@ -119,13 +215,38 @@ function withAuctionLock<T>(auctionId: string, fn: () => Promise<T>): Promise<T>
 }
 
 async function getAuctionOrLoad(auctionId: string): Promise<AuctionState | null> {
-  const cached = activeAuctions.get(auctionId);
+  if (deletedAuctionIds.has(auctionId)) return null;
+  const cached = getBoundedMapEntry(activeAuctions, auctionId);
   if (cached) return cached;
-  const disk = await loadAuctionFromDisk(auctionId);
-  if (disk) {
-    activeAuctions.set(auctionId, disk);
+  const epochBefore = getEpoch(auctionCacheEpochs, auctionId);
+  const loaded = await getPersistenceStore().loadAuction(auctionId);
+  if (loaded) {
+    // Do not repopulate cache if this auction was deleted while loading from disk
+    if (deletedAuctionIds.has(auctionId) || getEpoch(auctionCacheEpochs, auctionId) !== epochBefore) {
+      return null;
+    }
+    setBoundedMapEntry(activeAuctions, auctionId, loaded, MAX_CACHED_AUCTIONS);
   }
-  return disk;
+  return loaded;
+}
+
+async function persistAuctionOrInvalidate(
+  state: AuctionState,
+  options?: SaveEntityOptions
+): Promise<void> {
+  if (deletedAuctionIds.has(state.id)) {
+    activeAuctions.delete(state.id);
+    throw new PersistenceConflictError('Auction was deleted and cannot be saved.');
+  }
+  const store = getPersistenceStore();
+  try {
+    await store.saveAuction(state, options);
+  } catch (err) {
+    // Evict dirty in-memory copy & cached generation so next read reloads durable state
+    activeAuctions.delete(state.id);
+    store.evictCachedGeneration?.('auction', state.id);
+    throw err;
+  }
 }
 
 function sanitizeConditions(raw: unknown): SimulatedMatchConditions {
@@ -207,13 +328,14 @@ function sanitizeConfig(raw: unknown): AuctionConfig {
 }
 
 // Health check
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', async (_req, res) => {
   try {
     const persistenceBackend = getPersistenceBackend();
     res.json({
       ok: true,
       persistenceBackend,
-      ephemeralDisk: persistenceBackend === 'disk' && Boolean(process.env.K_SERVICE)
+      ephemeralDisk: persistenceBackend === 'disk' && Boolean(process.env.K_SERVICE),
+      gcsBucketConfigured: isGcsBucketConfigured()
     });
   } catch (err) {
     res.status(500).json({
@@ -254,7 +376,7 @@ app.get('/api/catalog', (req, res) => {
 // List saved auctions
 app.get('/api/auctions', async (_req, res) => {
   try {
-    const saved = await listSavedAuctions();
+    const saved = await getPersistenceStore().listAuctions();
     res.json({ auctions: saved });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list saves.' });
@@ -270,11 +392,13 @@ app.post('/api/auctions', async (req, res) => {
         ? Math.floor(Math.abs(req.body.seed))
         : undefined;
     const state = createInitialAuctionState(config, { seed });
-    activeAuctions.set(state.id, state);
-    await saveAuctionToDisk(state);
+    setBoundedMapEntry(activeAuctions, state.id, state, MAX_CACHED_AUCTIONS);
+    await persistAuctionOrInvalidate(state, { isNew: true });
     res.status(201).json({ state });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to create auction.' });
+    res.status(err instanceof PersistenceConflictError ? 409 : 400).json({
+      error: err instanceof Error ? err.message : 'Failed to create auction.'
+    });
   }
 });
 
@@ -334,10 +458,11 @@ app.post('/api/auctions/import', express.json({ limit: '10mb' }), async (req, re
           }
         };
       }
+      clearAuctionDeleted(state.id);
       state.stateVersion = Math.max(state.stateVersion ?? 1, (existing?.stateVersion ?? 0) + 1);
       state.updatedAt = new Date().toISOString();
-      await saveAuctionToDisk(state);
-      activeAuctions.set(state.id, state);
+      await persistAuctionOrInvalidate(state, { isNew: !existing });
+      setBoundedMapEntry(activeAuctions, state.id, state, MAX_CACHED_AUCTIONS);
       return {
         status: 201 as const,
         body: { imported: true, overwritten: Boolean(existing), state }
@@ -346,26 +471,41 @@ app.post('/api/auctions/import', express.json({ limit: '10mb' }), async (req, re
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Invalid auction backup.';
-    const status = msg.includes('PERSISTENCE_BACKEND') || msg.includes('Firestore') ? 500 : 400;
-    res.status(status).json({ error: msg });
+    res.status(getPersistenceErrorStatus(err, 400)).json({ error: msg });
   }
 });
 
-// Delete saved auction
+// Delete saved auction (idempotent, lock-safe, tombstone-protected)
 app.delete('/api/auctions/:id', async (req, res) => {
   try {
     const id = req.params.id;
-    const deleted = await withAuctionLock(id, async () => {
-      activeAuctions.delete(id);
-      return deleteAuctionFromDisk(id);
+    if (!UUID_ID_REGEX.test(id)) {
+      res.status(400).json({ error: 'Invalid auction identifier format.' });
+      return;
+    }
+    const result = await withAuctionLock(id, async () => {
+      const wasAlreadyDeleted = deletedAuctionIds.has(id);
+      markAuctionDeleted(id);
+      try {
+        const deleted = await getPersistenceStore().deleteAuction(id);
+        return { deleted, wasAlreadyDeleted };
+      } catch (err) {
+        // Restore visibility if the actual deletion failed on the backend store
+        if (!wasAlreadyDeleted) {
+          clearAuctionDeleted(id);
+        }
+        throw err;
+      }
     });
-    if (!deleted) {
-      res.status(404).json({ error: 'Saved auction not found.' });
+    if (!result.deleted) {
+      res.status(200).json({ deleted: true, alreadyDeleted: true });
       return;
     }
     res.json({ deleted: true });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to delete save.' });
+    res.status(getPersistenceErrorStatus(err, 500)).json({
+      error: err instanceof Error ? err.message : 'Failed to delete save.'
+    });
   }
 });
 
@@ -411,12 +551,14 @@ app.post('/api/auctions/:id/bid', async (req, res) => {
       if (!outcome.accepted) {
         return { status: 400 as const, body: { error: outcome.error ?? 'Invalid bid.', state } };
       }
-      await saveAuctionToDisk(state);
+      await persistAuctionOrInvalidate(state);
       return { status: 200 as const, body: { state } };
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Bid error.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Bid error.'
+    });
   }
 });
 
@@ -431,13 +573,15 @@ app.post('/api/auctions/:id/pass', async (req, res) => {
       const prevVersion = state.stateVersion ?? 0;
       applyHumanPassOrWithdraw(state, mode);
       if ((state.stateVersion ?? 0) !== prevVersion) {
-        await saveAuctionToDisk(state);
+        await persistAuctionOrInvalidate(state);
       }
       return { status: 200 as const, body: { state } };
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Action failed.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Action failed.'
+    });
   }
 });
 
@@ -457,13 +601,15 @@ app.post('/api/auctions/:id/tick', async (req, res) => {
         state.phase !== prevPhase ||
         state.countdownSeconds !== prevCountdown
       ) {
-        await saveAuctionToDisk(state);
+        await persistAuctionOrInvalidate(state);
       }
       return { status: 200 as const, body: { state } };
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Tick error.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Tick error.'
+    });
   }
 });
 
@@ -482,13 +628,15 @@ app.post('/api/auctions/:id/next', async (req, res) => {
         advanceToNextLot(state);
       }
       if ((state.stateVersion ?? 0) !== prevVersion || state.phase !== prevPhase) {
-        await saveAuctionToDisk(state);
+        await persistAuctionOrInvalidate(state);
       }
       return { status: 200 as const, body: { state } };
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Advance failed.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Advance failed.'
+    });
   }
 });
 
@@ -518,7 +666,7 @@ app.post('/api/auctions/:id/continue-set', async (req, res) => {
         return { status: 400 as const, body: { error: outcome.error, state } };
       }
       if (outcome.transitioned) {
-        await saveAuctionToDisk(state);
+        await persistAuctionOrInvalidate(state);
       }
       return {
         status: 200 as const,
@@ -527,7 +675,9 @@ app.post('/api/auctions/:id/continue-set', async (req, res) => {
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Continue set failed.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Continue set failed.'
+    });
   }
 });
 
@@ -542,13 +692,15 @@ app.post('/api/auctions/:id/resolve-lot', async (req, res) => {
       const prevPhase = state.phase;
       resolveLotInstantAI(state);
       if ((state.stateVersion ?? 0) !== prevVersion || state.phase !== prevPhase) {
-        await saveAuctionToDisk(state);
+        await persistAuctionOrInvalidate(state);
       }
       return { status: 200 as const, body: { state } };
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Resolve failed.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Resolve failed.'
+    });
   }
 });
 
@@ -569,13 +721,15 @@ app.post('/api/auctions/:id/pause', async (req, res) => {
         togglePauseAuction(state);
       }
       if ((state.stateVersion ?? 0) !== prevVersion || state.phase !== prevPhase) {
-        await saveAuctionToDisk(state);
+        await persistAuctionOrInvalidate(state);
       }
       return { status: 200 as const, body: { state } };
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Pause toggle failed.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Pause toggle failed.'
+    });
   }
 });
 
@@ -588,29 +742,61 @@ app.post('/api/auctions/:id/save', async (req, res) => {
       if (!state) return { status: 404 as const, body: { error: 'Auction not found.' } };
       state.stateVersion = (state.stateVersion ?? 0) + 1;
       state.updatedAt = new Date().toISOString();
-      await saveAuctionToDisk(state);
+      await persistAuctionOrInvalidate(state);
       return { status: 200 as const, body: { saved: true, updatedAt: state.updatedAt, state } };
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Save failed.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Save failed.'
+    });
   }
 });
 
-// Accelerate remaining auction with AI
+const processedAccelerateKeys = new Map<string, string>();
+
+// Accelerate current set or remaining auction with AI
 app.post('/api/auctions/:id/accelerate', async (req, res) => {
   const id = req.params.id;
+  const rawMode = req.body?.mode;
+  if (rawMode !== undefined && rawMode !== 'CURRENT_SET' && rawMode !== 'REST_OF_AUCTION') {
+    res.status(400).json({ error: 'Invalid simulation mode.' });
+    return;
+  }
+  const simMode: AuctionSimulationMode = rawMode === 'CURRENT_SET' ? 'CURRENT_SET' : 'REST_OF_AUCTION';
+  const idempotencyKey =
+    typeof req.body?.idempotencyKey === 'string' && req.body.idempotencyKey.trim().length > 0
+      ? req.body.idempotencyKey.trim()
+      : null;
+
   try {
     const result = await withAuctionLock(id, async () => {
       const state = await getAuctionOrLoad(id);
       if (!state) return { status: 404 as const, body: { error: 'Auction not found.' } };
-      accelerateAuctionWithAI(state, true);
-      await saveAuctionToDisk(state);
+
+      const cacheKey = idempotencyKey ? `${id}:${simMode}:${idempotencyKey}` : null;
+      if (cacheKey && processedAccelerateKeys.get(id) === cacheKey) {
+        return { status: 200 as const, body: { state } };
+      }
+
+      if (simMode === 'CURRENT_SET') {
+        accelerateCurrentSetWithAI(state, false);
+      } else {
+        accelerateAuctionWithAI(state, true);
+      }
+
+      if (cacheKey) {
+        setBoundedMapEntry(processedAccelerateKeys, id, cacheKey, MAX_ACCELERATE_KEYS);
+      }
+
+      await persistAuctionOrInvalidate(state);
       return { status: 200 as const, body: { state } };
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Accelerate failed.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Accelerate failed.'
+    });
   }
 });
 
@@ -632,12 +818,14 @@ app.post('/api/auctions/:id/conditions', async (req, res) => {
       }
       state.stateVersion = (state.stateVersion ?? 0) + 1;
       state.updatedAt = new Date().toISOString();
-      await saveAuctionToDisk(state);
+      await persistAuctionOrInvalidate(state);
       return { status: 200 as const, body: { state } };
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Update conditions failed.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Update conditions failed.'
+    });
   }
 });
 
@@ -699,29 +887,64 @@ const activeSeasons = new Map<string, SeasonSnapshot>();
 
 export { app };
 
-async function getSeasonOrLoad(seasonId: string): Promise<SeasonSnapshot | null> {
-  const cached = activeSeasons.get(seasonId);
-  if (cached) return cached;
-  const disk = await loadSeasonFromDisk(seasonId);
-  if (disk) {
-    activeSeasons.set(seasonId, disk);
+function refreshStaleHumanRoleMixCompliance(season: SeasonSnapshot): void {
+  const hasStaleHumanRoleMix = season.complianceIssues.some(
+    (issue) =>
+      (issue.code === 'ROLE_IMBALANCE' || issue.code === 'LOW_BOWLERS') &&
+      Boolean(season.franchises[issue.franchiseCode]?.isHuman)
+  );
+  if (hasStaleHumanRoleMix) {
+    season.complianceIssues = evaluateSeasonCompliance(
+      season.franchises,
+      season.auctionConfig.minSquadSize,
+      season.auctionConfig.maxOverseas,
+      season.auctionConfig.maxSquadSize
+    );
   }
-  return disk;
 }
 
-async function persistSeasonOrInvalidate(season: SeasonSnapshot): Promise<void> {
-  try {
-    await saveSeasonToDisk(season);
-  } catch (err) {
-    // Evict dirty in-memory copy so next read reloads the last durable state from disk
+async function getSeasonOrLoad(seasonId: string): Promise<SeasonSnapshot | null> {
+  if (deletedSeasonIds.has(seasonId)) return null;
+  const cached = getBoundedMapEntry(activeSeasons, seasonId);
+  if (cached) {
+    refreshStaleHumanRoleMixCompliance(cached);
+    return cached;
+  }
+  const epochBefore = getEpoch(seasonCacheEpochs, seasonId);
+  const loaded = await getPersistenceStore().loadSeason(seasonId);
+  if (loaded) {
+    // Do not repopulate cache if this season was deleted while loading from disk
+    if (deletedSeasonIds.has(seasonId) || getEpoch(seasonCacheEpochs, seasonId) !== epochBefore) {
+      return null;
+    }
+    refreshStaleHumanRoleMixCompliance(loaded);
+    setBoundedMapEntry(activeSeasons, seasonId, loaded, MAX_CACHED_SEASONS);
+  }
+  return loaded;
+}
+
+async function persistSeasonOrInvalidate(
+  season: SeasonSnapshot,
+  options?: SaveEntityOptions
+): Promise<void> {
+  if (deletedSeasonIds.has(season.id)) {
     activeSeasons.delete(season.id);
+    throw new PersistenceConflictError('Season was deleted and cannot be saved.');
+  }
+  const store = getPersistenceStore();
+  try {
+    await store.saveSeason(season, options);
+  } catch (err) {
+    // Evict dirty in-memory copy & cached generation so next read reloads durable state
+    activeSeasons.delete(season.id);
+    store.evictCachedGeneration?.('season', season.id);
     throw err;
   }
 }
 
 app.get('/api/seasons', async (_req, res) => {
   try {
-    const seasons = await listSavedSeasons();
+    const seasons = await getPersistenceStore().listSeasons();
     res.json({ seasons });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list seasons.' });
@@ -771,6 +994,7 @@ app.post('/api/seasons/import', express.json({ limit: '25mb' }), async (req, res
     const overwrite = rawBody.overwrite === true;
     const payload = rawBody.backup !== undefined ? rawBody.backup : rawBody;
     const season = validateImportedSeasonPayload(payload);
+    refreshStaleHumanRoleMixCompliance(season);
 
     const outcome = await withAuctionLock(`season_${season.id}`, async () => {
       const existing = await getSeasonOrLoad(season.id);
@@ -783,9 +1007,10 @@ app.post('/api/seasons/import', express.json({ limit: '25mb' }), async (req, res
           }
         };
       }
+      clearSeasonDeleted(season.id);
       season.updatedAt = new Date().toISOString();
-      activeSeasons.set(season.id, season);
-      await persistSeasonOrInvalidate(season);
+      setBoundedMapEntry(activeSeasons, season.id, season, MAX_CACHED_SEASONS);
+      await persistSeasonOrInvalidate(season, { isNew: !existing });
       return {
         status: 201 as const,
         body: { imported: true, overwritten: Boolean(existing), season }
@@ -794,8 +1019,7 @@ app.post('/api/seasons/import', express.json({ limit: '25mb' }), async (req, res
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Invalid season backup.';
-    const status = msg.includes('PERSISTENCE_BACKEND') || msg.includes('Firestore') ? 500 : 400;
-    res.status(status).json({ error: msg });
+    res.status(getPersistenceErrorStatus(err, 400)).json({ error: msg });
   }
 });
 
@@ -814,20 +1038,34 @@ app.post('/api/seasons/from-auction/:auctionId', async (req, res) => {
         };
       }
 
-      const existing = await findSeasonByAuctionId(auctionId);
-      if (existing && req.body?.forceRebuild !== true) {
-        activeSeasons.set(existing.id, existing);
-        return { status: 200 as const, body: { season: existing, reused: true } };
+      const existing = await getPersistenceStore().findSeasonByAuctionId(auctionId);
+      if (existing) {
+        return withAuctionLock(`season_${existing.id}`, async () => {
+          const currentSeason = await getSeasonOrLoad(existing.id);
+          if (currentSeason && req.body?.forceRebuild !== true) {
+            setBoundedMapEntry(activeSeasons, currentSeason.id, currentSeason, MAX_CACHED_SEASONS);
+            return { status: 200 as const, body: { season: currentSeason, reused: true } };
+          }
+          const targetId = currentSeason ? currentSeason.id : undefined;
+          const season = buildSeasonSnapshotFromAuction(auction, targetId);
+          setBoundedMapEntry(activeSeasons, season.id, season, MAX_CACHED_SEASONS);
+          await persistSeasonOrInvalidate(season, { isNew: !currentSeason });
+          return { status: 201 as const, body: { season, reused: false } };
+        });
       }
 
-      const season = buildSeasonSnapshotFromAuction(auction, existing?.id);
-      activeSeasons.set(season.id, season);
-      await persistSeasonOrInvalidate(season);
-      return { status: 201 as const, body: { season, reused: false } };
+      const season = buildSeasonSnapshotFromAuction(auction, undefined);
+      return withAuctionLock(`season_${season.id}`, async () => {
+        setBoundedMapEntry(activeSeasons, season.id, season, MAX_CACHED_SEASONS);
+        await persistSeasonOrInvalidate(season, { isNew: true });
+        return { status: 201 as const, body: { season, reused: false } };
+      });
     });
     res.status(result.status).json(result.body);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Snapshot creation failed.' });
+    res.status(getPersistenceErrorStatus(err, 400)).json({
+      error: err instanceof Error ? err.message : 'Snapshot creation failed.'
+    });
   }
 });
 
@@ -1343,20 +1581,37 @@ app.delete('/api/seasons/:id/matches/:fixtureId', async (req, res) => {
   }
 });
 
+// Delete saved season (idempotent, lock-safe, tombstone-protected)
 app.delete('/api/seasons/:id', async (req, res) => {
   const id = req.params.id;
   try {
-    const deleted = await withAuctionLock(`season_${id}`, async () => {
-      activeSeasons.delete(id);
-      return deleteSeasonFromDisk(id);
+    if (!UUID_ID_REGEX.test(id)) {
+      res.status(400).json({ error: 'Invalid season identifier format.' });
+      return;
+    }
+    const result = await withAuctionLock(`season_${id}`, async () => {
+      const wasAlreadyDeleted = deletedSeasonIds.has(id);
+      markSeasonDeleted(id);
+      try {
+        const deleted = await getPersistenceStore().deleteSeason(id);
+        return { deleted, wasAlreadyDeleted };
+      } catch (err) {
+        // Restore visibility if the actual deletion failed on the backend store
+        if (!wasAlreadyDeleted) {
+          clearSeasonDeleted(id);
+        }
+        throw err;
+      }
     });
-    if (!deleted) {
-      res.status(404).json({ error: 'Saved season not found.' });
+    if (!result.deleted) {
+      res.status(200).json({ deleted: true, alreadyDeleted: true });
       return;
     }
     res.json({ deleted: true });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to delete season.' });
+    res.status(getPersistenceErrorStatus(err, 500)).json({
+      error: err instanceof Error ? err.message : 'Failed to delete season.'
+    });
   }
 });
 
@@ -1432,7 +1687,7 @@ async function generateAuthoritativePortableSave(params: {
       return { status: 404 as const, body: { error: 'Season snapshot not found.' } };
     }
   } else if (auction) {
-    const linked = await findSeasonByAuctionId(auction.id);
+    const linked = await getPersistenceStore().findSeasonByAuctionId(auction.id);
     if (linked) {
       season = await withAuctionLock(`season_${linked.id}`, () => getSeasonOrLoad(linked.id));
     }
@@ -1544,8 +1799,7 @@ app.post('/api/portable-saves/preview', portableSaveJsonParser, async (req, res)
     res.status(200).json({ preview, normalizedSave: parsed.save });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Invalid portable save file.';
-    const status = msg.includes('PERSISTENCE_BACKEND') || msg.includes('Firestore') ? 500 : 400;
-    res.status(status).json({ error: msg });
+    res.status(getPersistenceErrorStatus(err, 400)).json({ error: msg });
   }
 });
 
@@ -1563,6 +1817,9 @@ app.post('/api/portable-saves/restore', portableSaveJsonParser, async (req, res)
 
     const parsed = parseAndMigratePortableSave(payload, { cloneEntities: false });
     const prepared = prepareRestoredEntities(parsed, mode, confirmReplace, { mutateInPlace: true });
+    if (prepared.season) {
+      refreshStaleHumanRoleMixCompliance(prepared.season);
+    }
 
     const auctionLockKey = prepared.auction?.id ?? `noop_a_${crypto.randomUUID()}`;
     const seasonLockKey = prepared.season
@@ -1582,33 +1839,50 @@ app.post('/api/portable-saves/restore', portableSaveJsonParser, async (req, res)
         const prevAuctionClone = prevAuction ? structuredClone(prevAuction) : null;
         const prevSeasonClone = prevSeason ? structuredClone(prevSeason) : null;
 
+        const store = getPersistenceStore();
+        let auctionWritten = false;
+        let seasonWritten = false;
         try {
           if (prepared.auction) {
-            await saveAuctionToDisk(prepared.auction);
-            activeAuctions.set(prepared.auction.id, prepared.auction);
+            clearAuctionDeleted(prepared.auction.id);
+            await store.saveAuction(prepared.auction, { isNew: !prevAuction });
+            auctionWritten = true;
+            setBoundedMapEntry(activeAuctions, prepared.auction.id, prepared.auction, MAX_CACHED_AUCTIONS);
           }
           if (prepared.season) {
-            activeSeasons.set(prepared.season.id, prepared.season);
-            await persistSeasonOrInvalidate(prepared.season);
+            clearSeasonDeleted(prepared.season.id);
+            setBoundedMapEntry(activeSeasons, prepared.season.id, prepared.season, MAX_CACHED_SEASONS);
+            await persistSeasonOrInvalidate(prepared.season, { isNew: !prevSeason });
+            seasonWritten = true;
           }
         } catch (writeErr) {
-          // Roll back atomically so partial restore never leaves broken game state
+          // Roll back only entities that actually wrote so concurrent 412 conflicts are never clobbered
           if (prepared.auction) {
-            if (prevAuctionClone) {
-              activeAuctions.set(prevAuctionClone.id, prevAuctionClone);
-              await saveAuctionToDisk(prevAuctionClone).catch(() => {});
+            if (auctionWritten) {
+              if (prevAuctionClone) {
+                setBoundedMapEntry(activeAuctions, prevAuctionClone.id, prevAuctionClone, MAX_CACHED_AUCTIONS);
+                await store.saveAuction(prevAuctionClone).catch(() => {});
+              } else {
+                activeAuctions.delete(prepared.auction.id);
+                await store.deleteAuction(prepared.auction.id).catch(() => {});
+              }
             } else {
               activeAuctions.delete(prepared.auction.id);
-              await deleteAuctionFromDisk(prepared.auction.id).catch(() => {});
+              store.evictCachedGeneration?.('auction', prepared.auction.id);
             }
           }
           if (prepared.season) {
-            if (prevSeasonClone) {
-              activeSeasons.set(prevSeasonClone.id, prevSeasonClone);
-              await saveSeasonToDisk(prevSeasonClone).catch(() => {});
+            if (seasonWritten) {
+              if (prevSeasonClone) {
+                setBoundedMapEntry(activeSeasons, prevSeasonClone.id, prevSeasonClone, MAX_CACHED_SEASONS);
+                await store.saveSeason(prevSeasonClone).catch(() => {});
+              } else {
+                activeSeasons.delete(prepared.season.id);
+                await store.deleteSeason(prepared.season.id).catch(() => {});
+              }
             } else {
               activeSeasons.delete(prepared.season.id);
-              await deleteSeasonFromDisk(prepared.season.id).catch(() => {});
+              store.evictCachedGeneration?.('season', prepared.season.id);
             }
           }
           throw writeErr;
@@ -1633,8 +1907,7 @@ app.post('/api/portable-saves/restore', portableSaveJsonParser, async (req, res)
     res.status(201).json(result);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to restore portable save file.';
-    const status = msg.includes('PERSISTENCE_BACKEND') || msg.includes('Firestore') ? 500 : 400;
-    res.status(status).json({ error: msg });
+    res.status(getPersistenceErrorStatus(err, 400)).json({ error: msg });
   }
 });
 
@@ -1670,29 +1943,187 @@ app.use(
   }
 );
 
+export async function drainActiveLocks(timeoutMs = SHUTDOWN_TIMEOUT_MS): Promise<boolean> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  while (auctionLocks.size > 0) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      return false;
+    }
+    const snapshot = Array.from(auctionLocks.values());
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const settled = await Promise.race([
+      Promise.allSettled(snapshot).then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), remainingMs);
+      })
+    ]);
+    if (timer) clearTimeout(timer);
+    if (!settled) return false;
+  }
+  return true;
+}
+
+export function gracefulShutdown(
+  signal: string,
+  timeoutMs = SHUTDOWN_TIMEOUT_MS
+): Promise<boolean> {
+  if (shutdownPromise) return shutdownPromise;
+  isShuttingDown = true;
+  console.log(`[server] Received ${signal}. Starting graceful shutdown...`);
+
+  shutdownPromise = (async () => {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    let timedOut = false;
+
+    const closeHttp = new Promise<void>((resolve) => {
+      if (!activeHttpServer) {
+        resolve();
+        return;
+      }
+      activeHttpServer.close((err) => {
+        if (err) {
+          console.error('[server] Error closing HTTP server:', err.message);
+        }
+        resolve();
+      });
+    });
+
+    let closeTimer: ReturnType<typeof setTimeout> | null = null;
+    const httpClosed = await Promise.race([
+      closeHttp.then(() => true),
+      new Promise<boolean>((resolve) => {
+        closeTimer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
+      })
+    ]);
+    if (closeTimer) clearTimeout(closeTimer);
+    if (!httpClosed) {
+      timedOut = true;
+      console.error('[server] Timed out waiting for in-flight HTTP requests to close.');
+    }
+
+    const locksDrained = await drainActiveLocks(Math.max(0, deadline - Date.now()));
+    if (!locksDrained) {
+      timedOut = true;
+      console.error(
+        `[server] Timed out with ${auctionLocks.size} active auction/season lock(s) remaining.`
+      );
+    }
+
+    if (activeViteServer) {
+      await activeViteServer.close().catch((err) => {
+        console.error('[server] Error closing Vite dev server:', err);
+      });
+      activeViteServer = null;
+    }
+
+    console.log(
+      timedOut
+        ? '[server] Graceful shutdown completed with timeout.'
+        : '[server] Graceful shutdown completed cleanly.'
+    );
+    return !timedOut;
+  })();
+
+  return shutdownPromise;
+}
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa'
+    });
+    activeViteServer = vite;
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result) {
+          next();
+          return;
+        }
+        const code = result.code.replace(
+          'transport.connect(createHMRHandler(handleMessage));',
+          '/* HMR WebSocket disabled in middleware mode */'
+        );
+        res.type('application/javascript').send(code);
+      } catch (err) {
+        next(err);
+      }
     });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('*', async (_req, res) => {
-      const indexHtml = await fs.readFile(path.join(distDir, 'index.html'), 'utf8');
-      res.type('html').send(indexHtml);
+    app.get('*', async (_req, res, next) => {
+      try {
+        const indexHtml = await fs.readFile(path.join(distDir, 'index.html'), 'utf8');
+        res.type('html').send(indexHtml);
+      } catch (err) {
+        next(err);
+      }
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (res.headersSent) {
+        next(err);
+        return;
+      }
+      console.error('[server] Unhandled request error:', err);
+      res.status(500).json({ error: 'An unexpected server error occurred.' });
+    }
+  );
+
+  try {
+    const store = getPersistenceStore();
+    if (store.cleanupTempFiles) {
+      await store.cleanupTempFiles();
+    }
+  } catch {
+    // Non-fatal; startup proceeds even if temp cleanup or unconfigured backend check runs later
+  }
+
+  activeHttpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`IPL AI Auction Simulator listening on http://0.0.0.0:${PORT}`);
   });
+  return activeHttpServer;
 }
 
 if (process.env.IPL_DISABLE_AUTO_LISTEN !== '1') {
+  process.on('unhandledRejection', (reason) => {
+    console.error('[server] Unhandled promise rejection:', reason);
+  });
+
+  const handleShutdownSignal = (signal: NodeJS.Signals) => {
+    const forceTimer = setTimeout(() => {
+      console.error(`[server] Force exiting after ${SHUTDOWN_TIMEOUT_MS + 1000}ms shutdown limit.`);
+      process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS + 1000);
+    forceTimer.unref();
+
+    gracefulShutdown(signal, SHUTDOWN_TIMEOUT_MS)
+      .then((clean) => {
+        clearTimeout(forceTimer);
+        process.exit(clean ? 0 : 1);
+      })
+      .catch((err) => {
+        clearTimeout(forceTimer);
+        console.error('[server] Graceful shutdown failed:', err);
+        process.exit(1);
+      });
+  };
+
+  process.once('SIGTERM', () => handleShutdownSignal('SIGTERM'));
+  process.once('SIGINT', () => handleShutdownSignal('SIGINT'));
+
   startServer().catch((err) => {
     console.error('Failed to start server:', err);
     process.exit(1);

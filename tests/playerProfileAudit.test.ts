@@ -82,7 +82,7 @@ function toTournamentRecord(profile: PlayerProfile): TournamentPlayerRecord {
 
 async function run() {
   console.log('1. Checking player catalogue structural invariants...');
-  assert.strictEqual(PLAYER_PROFILES.length, 524, 'Active player count must be 524');
+  assert.strictEqual(PLAYER_PROFILES.length, 525, 'Active player count must be 525');
   assert.strictEqual(SET_ORDER.length, 47, 'Auction set count must be 47');
   const al2Idx = SET_ORDER.indexOf('AL2');
   assert.ok(al2Idx !== -1 && SET_ORDER[al2Idx + 1] === 'WK2', 'WK2 must be placed immediately below AL2');
@@ -91,10 +91,12 @@ async function run() {
   );
   assert.deepStrictEqual(
     wk2Players.map((p) => p.name).sort(),
-    ['Connor Esterhuizen', 'Devon Conway', 'Kusal Mendis', 'Kusal Perera', 'Matthew Breetzke']
+    ['Benjamin McDermott', 'Connor Esterhuizen', 'Devon Conway', 'Kusal Mendis', 'Kusal Perera', 'Matthew Breetzke']
   );
   const connor = wk2Players.find((p) => p.name === 'Connor Esterhuizen')!;
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[connor.id]?.cappedStatus, 'Capped');
+  assert.strictEqual(connor.defaultBasePriceLakhs, 50);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[connor.id]?.basePriceLakhs, 50);
   const siddharthJoon = PLAYER_PROFILES.find((p) => p.name === 'Siddharth Joon')!;
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[siddharthJoon.id]?.auctionSet, 'Set 5');
   const tejasviDahiya = PLAYER_PROFILES.find((p) => p.name === 'Tejasvi Dahiya')!;
@@ -263,10 +265,23 @@ async function run() {
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_ottneil_baartman']?.auctionSet, 'FA1');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_ottneil_baartman']?.cappedStatus, 'Capped');
 
+  const benStokes = PLAYER_BY_ID['p_ben_stokes'];
+  assert.ok(benStokes, 'Ben Stokes must exist');
+  assert.strictEqual(benStokes.isOverseas, true);
+  assert.strictEqual(benStokes.role, 'Batting All-rounder');
+  assert.strictEqual(benStokes.battingStyle, 'Left-hand bat');
+  assert.strictEqual(benStokes.bowlingStyle, 'Right-arm fast-medium');
+  assert.strictEqual(benStokes.dateOfBirth, '1991-06-04');
+  assert.strictEqual(benStokes.defaultBasePriceLakhs, 200);
+  assert.ok(benStokes.tacticalTags.includes('Captaincy'), 'Ben Stokes must carry Captaincy tag');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_ben_stokes']?.auctionSet, 'Marquee Set 1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_ben_stokes']?.basePriceLakhs, 200);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_ben_stokes']?.cappedStatus, 'Capped');
+
   const indianCount = PLAYER_PROFILES.filter((p) => !p.isOverseas).length;
   const overseasCount = PLAYER_PROFILES.filter((p) => p.isOverseas).length;
   assert.strictEqual(indianCount, 365, 'Indian player count must be 365');
-  assert.strictEqual(overseasCount, 159, 'Overseas player count must be 159');
+  assert.strictEqual(overseasCount, 160, 'Overseas player count must be 160');
 
   const ids = new Set<string>();
   const names = new Set<string>();
@@ -288,7 +303,7 @@ async function run() {
   assert.strictEqual(isEligibleBowler(toTournamentRecord(salt)), false, 'Phil Salt is not a bowler');
 
   const stubbs = PLAYER_BY_ID['p_stubbs'];
-  assert.strictEqual(stubbs.role, 'Wicketkeeper Batter');
+  assert.strictEqual(stubbs.role, 'Batter');
   assert.strictEqual(stubbs.battingStyle, 'Right-hand bat');
   assert.strictEqual(isEligibleBowler(toTournamentRecord(stubbs)), false);
 
@@ -329,7 +344,7 @@ async function run() {
   assert.strictEqual(isSpinBowlerProfile(toTournamentRecord(vipraj)), true);
   assert.ok(vipraj.attributes.spinBowling > vipraj.attributes.paceBowling);
 
-  console.log('3. Auditing global role-attribute alignment across all 524 players...');
+  console.log('3. Auditing global role-attribute alignment across all 525 players...');
   for (const p of PLAYER_PROFILES) {
     const rec = toTournamentRecord(p);
     if (p.role === 'Spin Bowler') {
@@ -380,7 +395,7 @@ async function run() {
       assert.strictEqual(p.formatStats, null, `Flagged player ${p.name} must not invent stats`);
     }
   }
-  assert.deepStrictEqual(auditCounts, { VERIFIED: 509, PARTIAL: 3, REVIEW_REQUIRED: 12 });
+  assert.deepStrictEqual(auditCounts, { VERIFIED: 510, PARTIAL: 3, REVIEW_REQUIRED: 12 });
 
   // Dynamic DOB & Age precision check
   assert.strictEqual(calculateAgeFromDob('1988-11-05', new Date('2026-11-04T00:00:00Z')), 37);

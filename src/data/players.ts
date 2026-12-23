@@ -15,6 +15,7 @@ import type {
   TacticalRoleTag
 } from '../shared/types.ts';
 import { calculateAgeFromDob } from '../shared/playerProfileUtils.ts';
+import { registerPlayerCatalogLookup } from '../engine/squadOptimizer.ts';
 import { PLAYER_CAREER_ENRICHMENT } from './playerCareerEnrichment.ts';
 import { PLAYER_PROFILE_CORRECTIONS } from './playerProfileCorrections.ts';
 
@@ -146,6 +147,7 @@ const CUSTOM_FAIR_PRICE_RANGES: Record<
   'aiden markram': { minLakhs: 200, maxLakhs: 400, tier1: false },
   'arshdeep singh': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
   'axar patel': { minLakhs: 1300, maxLakhs: 1500, tier1: true },
+  'ben stokes': { minLakhs: 1000, maxLakhs: 1200, tier1: false },
   'bhuvneshwar kumar': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
   'hardik pandya': { minLakhs: 2000, maxLakhs: 2500, tier1: true },
   'heinrich klaasen': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
@@ -168,7 +170,7 @@ const CUSTOM_FAIR_PRICE_RANGES: Record<
   'pat cummins': { minLakhs: 1500, maxLakhs: 1700, tier1: true },
   'phil salt': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
   'rashid khan': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
-  'ravindra jadeja': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
+  'ravindra jadeja': { minLakhs: 1000, maxLakhs: 1200, tier1: false },
   'rinku singh': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
   'rishabh pant': { minLakhs: 1000, maxLakhs: 1300, tier1: false },
   'rohit sharma': { minLakhs: 1300, maxLakhs: 1500, tier1: false },
@@ -3795,20 +3797,23 @@ const wk2TargetNames = new Set([
   'matthew breetzke',
   'kusal mendis',
   'connor esterhuizen',
-  'kusal perera'
+  'kusal perera',
+  'benjamin mcdermott'
 ]);
 for (const profile of BUILT_PROFILES) {
   const norm = normalizeName(profile.name);
   if (wk2TargetNames.has(norm) && MEGA_ELIGIBILITY[profile.id]) {
     MEGA_ELIGIBILITY[profile.id].auctionSet = 'WK2';
+    if (norm === 'connor esterhuizen') {
+      profile.defaultBasePriceLakhs = 50;
+      MEGA_ELIGIBILITY[profile.id].basePriceLakhs = 50;
+      MEGA_ELIGIBILITY[profile.id].cappedStatus = 'Capped';
+    }
     MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in WK2 at ${
       profile.defaultBasePriceLakhs >= 100
         ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
         : `₹${profile.defaultBasePriceLakhs} L`
     } base.`;
-    if (norm === 'connor esterhuizen') {
-      MEGA_ELIGIBILITY[profile.id].cappedStatus = 'Capped';
-    }
   } else if (norm === 'siddharth joon' && MEGA_ELIGIBILITY[profile.id]) {
     MEGA_ELIGIBILITY[profile.id].auctionSet = 'Set 5';
     MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in Set 5 at ${
@@ -3866,6 +3871,27 @@ for (const profile of BUILT_PROFILES) {
   } else if (norm === 'tripurana vijay' && MEGA_ELIGIBILITY[profile.id]) {
     MEGA_ELIGIBILITY[profile.id].auctionSet = 'UAL2';
     MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UAL2 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'tristan stubbs' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'Set 4';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in Set 4 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'josh inglis' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'Set 4';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in Set 4 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'shai hope' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'Set 1';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in Set 1 at ${
       profile.defaultBasePriceLakhs >= 100
         ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
         : `₹${profile.defaultBasePriceLakhs} L`
@@ -4247,6 +4273,32 @@ const ADDED_OVERSEAS_PLAYERS: Array<{
       consistency: 82,
       recentForm: 83
     }
+  },
+  {
+    id: 'p_ben_stokes',
+    name: 'Ben Stokes',
+    role: 'Batting All-rounder',
+    tacticalTags: ['Middle Order', 'Finisher', 'Captaincy'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    auctionSet: 'Marquee Set 1',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 0.98,
+    lastYearForm: 84,
+    attributes: {
+      powerHitting: 88,
+      anchoring: 83,
+      finishing: 88,
+      paceBowling: 79,
+      spinBowling: 5,
+      deathBowling: 70,
+      fielding: 91,
+      experience: 93,
+      consistency: 83,
+      recentForm: 84
+    }
   }
 ];
 
@@ -4254,6 +4306,7 @@ for (const added of ADDED_OVERSEAS_PLAYERS) {
   if (seenIds.has(added.id)) continue;
   seenIds.add(added.id);
   const enrichment = PLAYER_CAREER_ENRICHMENT[added.id];
+  const customOverride = CUSTOM_FAIR_PRICE_RANGES[normalizeName(added.name)];
   const resolvedDob = enrichment?.dateOfBirth ?? null;
   BUILT_PROFILES.push({
     id: added.id,
@@ -4278,9 +4331,9 @@ for (const added of ADDED_OVERSEAS_PLAYERS) {
     iccT20Rank: null,
     iccT20Category: null,
     lastYearForm: added.lastYearForm,
-    isPremiumMarqueeTier: false,
-    customFairPriceMinLakhs: null,
-    customFairPriceMaxLakhs: null,
+    isPremiumMarqueeTier: customOverride?.tier1 ?? false,
+    customFairPriceMinLakhs: customOverride?.minLakhs ?? null,
+    customFairPriceMaxLakhs: customOverride?.maxLakhs ?? null,
     stats: nullStats(),
     formatStats: enrichment?.formatStats ?? null,
     profileAuditStatus: enrichment?.profileAuditStatus ?? 'VERIFIED',
@@ -4474,6 +4527,7 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
   const addedTrioIds = new Set(['p_blessing_muzarabani', 'p_james_coles', 'p_keshav_maharaj']);
   const addedLatestOverseasIds = new Set(['p_paul_walter', 'p_jj_basson', 'p_jakeem_pollard']);
   const addedBaartmanIds = new Set(['p_ottneil_baartman']);
+  const addedBenStokesIds = new Set(['p_ben_stokes']);
 
   const getPreBrijeshMoveSet = (p: PlayerProfile): string => {
     const norm = normalizeName(p.name);
@@ -4531,7 +4585,8 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
         p.id !== 'p_sdnv_prasad' &&
         !addedTrioIds.has(p.id) &&
         !addedLatestOverseasIds.has(p.id) &&
-        !addedBaartmanIds.has(p.id)
+        !addedBaartmanIds.has(p.id) &&
+        !addedBenStokesIds.has(p.id)
     ).sort((a, b) => {
       const getSet = (p: PlayerProfile) => {
         const norm = normalizeName(p.name);
@@ -4575,7 +4630,11 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
   {
     const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
     const preRaviUwk1Profiles = PLAYER_PROFILES.filter(
-      (p) => !addedTrioIds.has(p.id) && !addedLatestOverseasIds.has(p.id) && !addedBaartmanIds.has(p.id)
+      (p) =>
+        !addedTrioIds.has(p.id) &&
+        !addedLatestOverseasIds.has(p.id) &&
+        !addedBaartmanIds.has(p.id) &&
+        !addedBenStokesIds.has(p.id)
     ).sort((a, b) => {
       const getSet = (p: PlayerProfile) => {
         const norm = normalizeName(p.name);
@@ -4617,7 +4676,11 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
   {
     const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
     const preOverseasTrioProfiles = PLAYER_PROFILES.filter(
-      (p) => !addedTrioIds.has(p.id) && !addedLatestOverseasIds.has(p.id) && !addedBaartmanIds.has(p.id)
+      (p) =>
+        !addedTrioIds.has(p.id) &&
+        !addedLatestOverseasIds.has(p.id) &&
+        !addedBaartmanIds.has(p.id) &&
+        !addedBenStokesIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreSwapsSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreSwapsSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -4654,7 +4717,10 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
   {
     const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
     const preSetMovesProfiles = PLAYER_PROFILES.filter(
-      (p) => !addedLatestOverseasIds.has(p.id) && !addedBaartmanIds.has(p.id)
+      (p) =>
+        !addedLatestOverseasIds.has(p.id) &&
+        !addedBaartmanIds.has(p.id) &&
+        !addedBenStokesIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreSwapsSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreSwapsSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -4691,7 +4757,10 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
   {
     const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
     const preAllrounderSwapsProfiles = PLAYER_PROFILES.filter(
-      (p) => !addedLatestOverseasIds.has(p.id) && !addedBaartmanIds.has(p.id)
+      (p) =>
+        !addedLatestOverseasIds.has(p.id) &&
+        !addedBaartmanIds.has(p.id) &&
+        !addedBenStokesIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreAllrounderSwapsSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreAllrounderSwapsSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -4728,7 +4797,10 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
   {
     const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
     const preLatestMovesProfiles = PLAYER_PROFILES.filter(
-      (p) => !addedLatestOverseasIds.has(p.id) && !addedBaartmanIds.has(p.id)
+      (p) =>
+        !addedLatestOverseasIds.has(p.id) &&
+        !addedBaartmanIds.has(p.id) &&
+        !addedBenStokesIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreLatestMovesSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreLatestMovesSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -4765,7 +4837,7 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
   {
     const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
     const preBaartmanProfiles = PLAYER_PROFILES.filter(
-      (p) => !addedBaartmanIds.has(p.id)
+      (p) => !addedBaartmanIds.has(p.id) && !addedBenStokesIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreBaartmanMovesSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreBaartmanMovesSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -4798,10 +4870,12 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
     }
   }
 
-  // 524p-47s prior to Brijesh Sharma move from UFA6 to UFA1
+  // 524p-47s prior to Brijesh Sharma move from UFA6 to UFA1 (and prior to Ben Stokes addition)
   {
     const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preBrijeshProfiles = [...PLAYER_PROFILES].sort((a, b) => {
+    const preBrijeshProfiles = PLAYER_PROFILES.filter(
+      (p) => !addedBenStokesIds.has(p.id)
+    ).sort((a, b) => {
       const setA = setIdx.get(getPreBrijeshMoveSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreBrijeshMoveSet(b)) ?? Number.MAX_SAFE_INTEGER;
       if (setA !== setB) return setA - setB;
@@ -4833,6 +4907,52 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
     }
   }
 
+  // 524p-47s prior to Ben Stokes addition in Marquee Set 1
+  {
+    const preBenStokesProfiles = PLAYER_PROFILES.filter(
+      (p) => !addedBenStokesIds.has(p.id)
+    );
+    const normNameById = new Map<string, string>();
+    const displayNameById = new Map<string, string>();
+    const idByNormName = new Map<string, string>();
+    const playerIds: string[] = [];
+    for (const p of preBenStokesProfiles) {
+      const norm = normalizeName(p.name);
+      playerIds.push(p.id);
+      normNameById.set(p.id, norm);
+      displayNameById.set(p.id, p.name);
+      idByNormName.set(norm, p.id);
+    }
+    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    if (!dedup.has(fp)) {
+      dedup.set(fp, {
+        key: 'pre-ben-stokes-524p-47s',
+        totalPlayers: playerIds.length,
+        totalSets: SET_ORDER.length,
+        setOrder: [...SET_ORDER],
+        playerIds,
+        normNameById,
+        displayNameById,
+        idByNormName
+      });
+    }
+  }
+
   cachedHistoricalCandidates = Array.from(dedup.values());
   return cachedHistoricalCandidates;
 }
+
+// Register server/Node catalog fallback so browser-safe squadOptimizer.ts never imports players.ts
+registerPlayerCatalogLookup((id: string) => {
+  const profile = PLAYER_BY_ID[id];
+  const elig = SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[id];
+  if (!profile && !elig) return undefined;
+  return {
+    battingStyle: profile?.battingStyle,
+    bowlingStyle: profile?.bowlingStyle,
+    age: profile?.age,
+    auctionSet: elig?.auctionSet,
+    attributes: profile?.attributes
+  };
+});
+

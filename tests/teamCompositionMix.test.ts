@@ -2,7 +2,7 @@ import assert from 'node:assert';
 import { FRANCHISES } from '../src/data/franchises.ts';
 import { PLAYER_BY_ID } from '../src/data/players.ts';
 import { createInitialAuctionState, accelerateAuctionWithAI } from '../src/engine/auctionEngine.ts';
-import { canFranchiseBid, getDefaultAuctionConfig } from '../src/engine/rules.ts';
+import { canFranchiseBid, getDefaultAuctionConfig, getMaxAllowedBidForFranchise } from '../src/engine/rules.ts';
 import {
   autoResolveSeasonCompliance,
   buildSeasonSnapshotFromAuction,
@@ -272,6 +272,36 @@ async function main(): Promise<void> {
       aiNeededWkCheck.allowed,
       true,
       'AI franchise at 23/25 needing 2 WKs must be allowed to bid on a WK'
+    );
+
+    // Safe bid reserve lock: AI bidders must reserve 30L per remaining min-squad slot,
+    // while manual human players are free to bid up to their full remaining purse.
+    const lowPurseAi = { ...mi, isHuman: false, squad: mi.squad.slice(0, 20), purseRemainingLakhs: 150 };
+    assert.strictEqual(
+      getMaxAllowedBidForFranchise(lowPurseAi, cfg),
+      60,
+      'AI franchise at 20/24 with 150L purse must reserve 90L (max safe bid 60L)'
+    );
+    assert.strictEqual(
+      canFranchiseBid(lowPurseAi, 100, wkCandidate, cfg, null).allowed,
+      false,
+      'AI bidder must be blocked by safe bid lock when bidding above maxSafeBid'
+    );
+    const lowPurseHuman = { ...lowPurseAi, isHuman: true };
+    assert.strictEqual(
+      getMaxAllowedBidForFranchise(lowPurseHuman, cfg),
+      150,
+      'Manual human franchise must not have safe bid reserve deducted'
+    );
+    assert.strictEqual(
+      canFranchiseBid(lowPurseHuman, 150, wkCandidate, cfg, null).allowed,
+      true,
+      'Manual human bidder must be allowed to bid up to full remaining purse'
+    );
+    assert.strictEqual(
+      canFranchiseBid(lowPurseHuman, 155, wkCandidate, cfg, null).allowed,
+      false,
+      'Manual human bidder must still be blocked above actual remaining purse'
     );
 
     const slotReserveRes = computeFranchiseWillingness(

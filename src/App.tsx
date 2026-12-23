@@ -26,6 +26,7 @@ import {
   mapPortableRouteString,
   triggerPortableSaveFileDownload
 } from './client/portableSaveClient.ts';
+import { evaluateUnsavedMilestoneReminder } from './client/dataSafety.ts';
 import { AuctionRoomView } from './client/components/AuctionRoomView.tsx';
 import { FixtureCalendarView } from './client/components/FixtureCalendarView.tsx';
 import { HomeView } from './client/components/HomeView.tsx';
@@ -139,21 +140,26 @@ export default function App() {
     stageLabel: string;
     savedAt: string;
   } | null>(null);
-  const [autosaveReminder, setAutosaveReminder] = useState<string | null>(null);
   const [sessionSaveHistory, setSessionSaveHistory] = useState<PortableSaveSessionHistoryEntry[]>(
     []
   );
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [lastSavedFilename, setLastSavedFilename] = useState<string | null>(null);
   const [lastSavedFingerprint, setLastSavedFingerprint] = useState<string | null>(null);
+  const [lastSavedCompletedMatches, setLastSavedCompletedMatches] = useState<number | null>(null);
+  const [dismissedMilestoneKey, setDismissedMilestoneKey] = useState<string | null>(null);
 
   const routeRef = useRef<AppRoute>(route);
   routeRef.current = route;
   const activeAuctionRef = useRef<AuctionState | null>(activeAuction);
   activeAuctionRef.current = activeAuction;
   const pauseCoordinatorRef = useRef(createNavigationPauseCoordinator());
+  const refreshSeqRef = useRef(0);
+  const deletedAuctionIdsRef = useRef<Set<string>>(new Set());
+  const deletedSeasonIdsRef = useRef<Set<string>>(new Set());
 
   const applyPausedAuctionIfCurrent = useCallback((pausedState: AuctionState) => {
+    if (deletedAuctionIdsRef.current.has(pausedState.id)) return;
     setActiveAuction((curr) => {
       if (!curr || curr.id !== pausedState.id) return curr;
       const nextVer = pausedState.stateVersion ?? 0;
@@ -166,20 +172,33 @@ export default function App() {
   }, []);
 
   const refreshSavedData = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     setLoadingSaves(true);
     try {
       const [auctionRes, seasonRes] = await Promise.all([
         fetchWithTransientRetry(() => api.listSavedAuctions(), 2),
         fetchWithTransientRetry(() => api.listSavedSeasons(), 2)
       ]);
-      setSavedAuctions(auctionRes.auctions);
-      setSavedSeasons(seasonRes.seasons);
-      return { auctions: auctionRes.auctions, seasons: seasonRes.seasons };
+      // Ignore stale responses superseded by a newer refresh (e.g. triggered right after deletion)
+      if (seq !== refreshSeqRef.current) {
+        return null;
+      }
+      const nextAuctions = auctionRes.auctions.filter(
+        (a) => !deletedAuctionIdsRef.current.has(a.id)
+      );
+      const nextSeasons = seasonRes.seasons.filter(
+        (s) => !deletedSeasonIdsRef.current.has(s.id)
+      );
+      setSavedAuctions(nextAuctions);
+      setSavedSeasons(nextSeasons);
+      return { auctions: nextAuctions, seasons: nextSeasons };
     } catch {
       // Non-fatal
       return null;
     } finally {
-      setLoadingSaves(false);
+      if (seq === refreshSeqRef.current) {
+        setLoadingSaves(false);
+      }
     }
   }, []);
 
@@ -570,60 +589,121 @@ export default function App() {
     }
   };
 
-  const handleDeleteSavedAuction = async (id: string) => {
+  const handleDeleteSavedAuction = async (id: string): Promise<boolean> => {
+    setGlobalError(null);
     try {
+      // Wait for any in-flight navigation pause on this auction before issuing delete
+      if (pauseCoordinatorRef.current.hasPendingPause(id)) {
+        await pauseCoordinatorRef.current.waitForPendingPause(id).catch(() => {});
+      }
       await api.deleteAuction(id);
+      deletedAuctionIdsRef.current.add(id);
       if (preservedAuctionIdRef.current === id) {
         preservedAuctionIdRef.current = null;
       }
       if (recoveryAuctionId === id) {
         setRecoveryAuctionId(null);
       }
-      if (activeAuction?.id === id) {
+      const stored = readStoredSession();
+      if (stored && stored.auctionId === id) {
+        const nextRoute =
+          stored.route === 'AUCTION' || stored.route === 'RESULTS' ? 'HOME' : stored.route;
+        writeStoredSession({
+          ...stored,
+          route: nextRoute,
+          auctionId: null
+        });
+      }
+      if (activeAuctionRef.current?.id === id) {
         setActiveAuction(null);
         setActiveResults(null);
-        if (route === 'AUCTION' || route === 'RESULTS') {
+        if (!activeSeason) {
+          setLastSavedFingerprint(null);
+          setLastSavedCompletedMatches(null);
+          setDismissedMilestoneKey(null);
+        }
+        if (routeRef.current === 'AUCTION' || routeRef.current === 'RESULTS') {
           setRoute('HOME');
         }
       }
+      setSavedAuctions((prev) => prev.filter((a) => a.id !== id));
       await refreshSavedData();
+      return true;
     } catch (err) {
+      deletedAuctionIdsRef.current.delete(id);
       setGlobalError(err instanceof Error ? err.message : 'Failed to delete saved auction.');
+      return false;
     }
   };
 
-  const handleDeleteSavedSeason = async (id: string) => {
+  const handleDeleteSavedSeason = async (id: string): Promise<boolean> => {
+    setGlobalError(null);
     try {
       await api.deleteSeason(id);
+      deletedSeasonIdsRef.current.add(id);
       if (preservedSeasonIdRef.current === id) {
         preservedSeasonIdRef.current = null;
       }
       if (recoverySeasonId === id) {
         setRecoverySeasonId(null);
       }
+      const stored = readStoredSession();
+      if (stored && stored.seasonId === id) {
+        const seasonRoutes: AppRoute[] = [
+          'SQUAD_READY',
+          'TOURNAMENT',
+          'TOURNAMENT_SETUP',
+          'FIXTURES',
+          'MATCH_PREP',
+          'MATCH_TOSS',
+          'MATCH_READY',
+          'LIVE_MATCH',
+          'STANDINGS'
+        ];
+        writeStoredSession({
+          ...stored,
+          route: seasonRoutes.includes(stored.route) ? 'HOME' : stored.route,
+          seasonId: null,
+          fixtureId: null
+        });
+      }
+      if (queuedImpactRequestRef.current?.seasonId === id) {
+        queuedImpactRequestRef.current = null;
+        setQueuedImpactPending(false);
+      }
       if (activeSeason?.id === id) {
+        if (simNotice && activeSeason.fixtures.some((f) => f.id === simNotice.fixtureId)) {
+          setSimNotice(null);
+        }
         setActiveSeason(null);
         setActiveFixtureId(null);
         setEditingXITargetFranchise(null);
         setMatchControlFixtureId(null);
         setPreviousSelectionAvailable(false);
+        setLastSavedFingerprint(null);
+        setLastSavedCompletedMatches(null);
+        setDismissedMilestoneKey(null);
         if (
-          route === 'SQUAD_READY' ||
-          route === 'TOURNAMENT' ||
-          route === 'TOURNAMENT_SETUP' ||
-          route === 'FIXTURES' ||
-          route === 'MATCH_PREP' ||
-          route === 'MATCH_TOSS' ||
-          route === 'MATCH_READY' ||
-          route === 'LIVE_MATCH' ||
-          route === 'STANDINGS'
+          routeRef.current === 'SQUAD_READY' ||
+          routeRef.current === 'TOURNAMENT' ||
+          routeRef.current === 'TOURNAMENT_SETUP' ||
+          routeRef.current === 'FIXTURES' ||
+          routeRef.current === 'MATCH_PREP' ||
+          routeRef.current === 'MATCH_TOSS' ||
+          routeRef.current === 'MATCH_READY' ||
+          routeRef.current === 'LIVE_MATCH' ||
+          routeRef.current === 'STANDINGS'
         ) {
           setRoute('HOME');
         }
       }
+      setSavedSeasons((prev) => prev.filter((s) => s.id !== id));
       await refreshSavedData();
+      return true;
     } catch (err) {
+      deletedSeasonIdsRef.current.delete(id);
       setGlobalError(err instanceof Error ? err.message : 'Failed to delete season snapshot.');
+      return false;
     }
   };
 
@@ -791,9 +871,6 @@ export default function App() {
         res.fixture.result?.marginText ??
         `${res.fixture.homeFranchise} vs ${res.fixture.awayFranchise} simulated.`;
       setSimNotice({ fixtureId: res.fixture.id, summary });
-      setAutosaveReminder(
-        `Match #${res.fixture.matchNumber} completed — save a portable .iplgame.json backup anytime.`
-      );
       if (openAfterSim) {
         setActiveFixtureId(res.fixture.id);
         setRoute('LIVE_MATCH');
@@ -851,9 +928,6 @@ export default function App() {
       }
 
       if (res.fixture.status === 'COMPLETED') {
-        setAutosaveReminder(
-          `Match #${res.fixture.matchNumber} completed — click SAVE GAME to export your updated progress.`
-        );
         void refreshSavedData();
       }
     } catch (err) {
@@ -932,9 +1006,6 @@ export default function App() {
       const res = await api.submitLiveMatchDecision(activeSeason.id, activeFixtureId, payload);
       setActiveSeason(res.season);
       if (res.fixture.status === 'COMPLETED') {
-        setAutosaveReminder(
-          `Match #${res.fixture.matchNumber} completed — click SAVE GAME to export your updated progress.`
-        );
         void refreshSavedData();
       }
     } catch (err) {
@@ -1204,25 +1275,29 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const handleExportAuction = async (id: string, name: string) => {
+  const handleExportAuction = async (id: string, name: string): Promise<boolean> => {
     setGlobalError(null);
     try {
       const data = await api.exportAuction(id);
       const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'auction';
       triggerJsonDownload(`ipl-${slug}-auction-backup.json`, data);
+      return true;
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Unable to export auction backup.');
+      return false;
     }
   };
 
-  const handleExportSeason = async (id: string, name: string) => {
+  const handleExportSeason = async (id: string, name: string): Promise<boolean> => {
     setGlobalError(null);
     try {
       const data = await api.exportSeason(id);
       const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'season';
       triggerJsonDownload(`ipl-${slug}-season-backup.json`, data);
+      return true;
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : 'Unable to export season backup.');
+      return false;
     }
   };
 
@@ -1237,6 +1312,7 @@ export default function App() {
     try {
       if (isSeason) {
         const res = await api.importSeason(payload, overwrite);
+        deletedSeasonIdsRef.current.delete(res.season.id);
         await refreshSavedData();
         return {
           ok: true,
@@ -1244,6 +1320,7 @@ export default function App() {
         };
       }
       const res = await api.importAuction(payload, overwrite);
+      deletedAuctionIdsRef.current.delete(res.state.id);
       await refreshSavedData();
       return {
         ok: true,
@@ -1275,10 +1352,19 @@ export default function App() {
     activeSeason || activeAuction || savedSeasons.length > 0 || savedAuctions.length > 0
   );
 
+  const milestoneReminder = evaluateUnsavedMilestoneReminder({
+    auction: activeAuction,
+    season: activeSeason,
+    isDirtySinceLastSave,
+    lastSavedAt,
+    lastSavedCompletedMatches,
+    route
+  });
+
   const handleSavePortableGame = async (overrideIds?: {
     auctionId?: string;
     seasonId?: string;
-  }) => {
+  }): Promise<boolean> => {
     setGlobalError(null);
     setSavingPortable(true);
     try {
@@ -1301,41 +1387,51 @@ export default function App() {
       });
 
       const generated = triggerPortableSaveFileDownload(filename, save);
-      if (generated) {
-        setPortableSaveNotice({
+      if (!generated) {
+        setGlobalError('Portable save file download could not be initiated.');
+        return false;
+      }
+
+      setPortableSaveNotice({
+        filename,
+        gameName: save.metadata.gameName,
+        stageLabel: save.metadata.stageLabel,
+        savedAt: save.metadata.savedAt
+      });
+      setLastSavedAt(save.metadata.savedAt);
+      setLastSavedFilename(filename);
+      const exportedCurrentGame =
+        !hasExplicitOverride ||
+        Boolean(targetSeasonId && targetSeasonId === activeSeason?.id) ||
+        Boolean(targetAuctionId && targetAuctionId === activeAuction?.id);
+      if (exportedCurrentGame) {
+        setLastSavedFingerprint(currentFingerprint);
+        setLastSavedCompletedMatches(
+          activeSeason
+            ? activeSeason.fixtures.filter((f) => f.status === 'COMPLETED').length
+            : null
+        );
+        setDismissedMilestoneKey(null);
+      }
+      setSessionSaveHistory((prev) =>
+        addSessionSaveHistoryEntry(prev, {
+          saveId: save.metadata.saveId,
           filename,
           gameName: save.metadata.gameName,
+          savedAt: save.metadata.savedAt,
           stageLabel: save.metadata.stageLabel,
-          savedAt: save.metadata.savedAt
-        });
-        setAutosaveReminder(null);
-        setLastSavedAt(save.metadata.savedAt);
-        setLastSavedFilename(filename);
-        const exportedCurrentGame =
-          (!hasExplicitOverride ||
-            (targetSeasonId && targetSeasonId === activeSeason?.id) ||
-            (targetAuctionId && targetAuctionId === activeAuction?.id));
-        if (exportedCurrentGame) {
-          setLastSavedFingerprint(currentFingerprint);
-        }
-        setSessionSaveHistory((prev) =>
-          addSessionSaveHistoryEntry(prev, {
-            saveId: save.metadata.saveId,
-            filename,
-            gameName: save.metadata.gameName,
-            savedAt: save.metadata.savedAt,
-            stageLabel: save.metadata.stageLabel,
-            auctionId: save.auction?.id ?? null,
-            seasonId: save.season?.id ?? null,
-            activeFixtureId: save.metadata.activeFixtureId ?? null,
-            snapshot: save
-          })
-        );
-      }
+          auctionId: save.auction?.id ?? null,
+          seasonId: save.season?.id ?? null,
+          activeFixtureId: save.metadata.activeFixtureId ?? null,
+          snapshot: save
+        })
+      );
+      return true;
     } catch (err) {
       setGlobalError(
         err instanceof Error ? err.message : 'Failed to generate portable game save file.'
       );
+      return false;
     } finally {
       setSavingPortable(false);
     }
@@ -1355,6 +1451,8 @@ export default function App() {
         mode: payload.mode,
         confirmReplace: payload.confirmReplace
       });
+      if (res.auction?.id) deletedAuctionIdsRef.current.delete(res.auction.id);
+      if (res.season?.id) deletedSeasonIdsRef.current.delete(res.season.id);
       preservedAuctionIdRef.current = res.auction?.id ?? null;
       preservedSeasonIdRef.current = res.season?.id ?? null;
       setRecoveryAuctionId(null);
@@ -1366,7 +1464,6 @@ export default function App() {
       setActiveSeason(res.season ?? null);
       setActiveFixtureId(res.activeFixtureId ?? null);
       setPreviousSelectionAvailable(false);
-      setAutosaveReminder(null);
 
       const restoredFingerprint = computeGameStateFingerprint(
         res.auction ?? null,
@@ -1374,6 +1471,10 @@ export default function App() {
         res.activeFixtureId ?? null
       );
       setLastSavedFingerprint(restoredFingerprint);
+      setLastSavedCompletedMatches(
+        res.season ? res.season.fixtures.filter((f) => f.status === 'COMPLETED').length : null
+      );
+      setDismissedMilestoneKey(null);
       setLastSavedAt(payload.savedAt ?? res.season?.updatedAt ?? res.auction?.updatedAt ?? null);
 
       setShowRestoreModal(false);
@@ -1502,28 +1603,46 @@ export default function App() {
         </div>
       )}
 
-      {autosaveReminder && !portableSaveNotice && (
-        <div className="mx-auto mt-4 w-full max-w-[1440px] px-4 sm:px-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/35 bg-amber-500/10 px-4 py-2 text-xs text-amber-100">
-            <span>{autosaveReminder}</span>
-            <div className="flex items-center gap-3">
-              <SaveGameButton
-                onClick={() => void handleSavePortableGame()}
-                busy={savingPortable}
-                variant="compact"
-                label="SAVE GAME"
-              />
-              <button
-                type="button"
-                onClick={() => setAutosaveReminder(null)}
-                className="font-semibold text-slate-300 hover:text-white cursor-pointer"
-              >
-                Dismiss
-              </button>
+      {milestoneReminder &&
+        !portableSaveNotice &&
+        dismissedMilestoneKey !== milestoneReminder.milestoneKey && (
+          <div
+            data-testid="milestone-backup-reminder"
+            className="mx-auto mt-4 w-full max-w-[1440px] px-4 sm:px-6"
+          >
+            <div
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2 text-xs ${
+                milestoneReminder.severity === 'warn'
+                  ? 'border-amber-400/40 bg-amber-500/10 text-amber-100'
+                  : 'border-sky-400/35 bg-sky-500/10 text-sky-100'
+              }`}
+            >
+              <span>{milestoneReminder.message}</span>
+              <div className="flex flex-wrap items-center gap-3">
+                <SaveGameButton
+                  onClick={() => void handleSavePortableGame()}
+                  busy={savingPortable}
+                  variant="compact"
+                  label="SAVE GAME"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSaveHistoryModal(true)}
+                  className="font-semibold text-slate-200 hover:text-white hover:underline cursor-pointer"
+                >
+                  Save History{sessionSaveHistory.length > 0 ? ` (${sessionSaveHistory.length})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedMilestoneKey(milestoneReminder.milestoneKey)}
+                  className="font-semibold text-slate-300 hover:text-white cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
       <div className="flex-1">
         {route === 'HOME' && (
@@ -1548,8 +1667,8 @@ export default function App() {
             onOpenPlayerPool={() => setRoute('PLAYERS')}
             onOpenVenues={() => setRoute('VENUES')}
             onOpenSimulator={() => setRoute('SIMULATOR')}
-            onDeleteAuction={(id) => void handleDeleteSavedAuction(id)}
-            onDeleteSeason={(id) => void handleDeleteSavedSeason(id)}
+            onDeleteAuction={handleDeleteSavedAuction}
+            onDeleteSeason={handleDeleteSavedSeason}
             onResumeAuction={(id) => void handleResumeAuction(id)}
             onOpenSeason={(id) => void handleOpenSeason(id, 'TOURNAMENT')}
             onCreateSeasonFromAuction={(id) => void handleOpenSquadReadyFromAuctionId(id)}
@@ -1832,9 +1951,9 @@ export default function App() {
             loading={loadingSaves}
             onStartNewAuction={() => setRoute('SETUP')}
             onResumeAuction={(id) => void handleResumeAuction(id)}
-            onDeleteAuction={(id) => void handleDeleteSavedAuction(id)}
+            onDeleteAuction={handleDeleteSavedAuction}
             onOpenSeason={(id) => void handleOpenSeason(id, 'TOURNAMENT')}
-            onDeleteSeason={(id) => void handleDeleteSavedSeason(id)}
+            onDeleteSeason={handleDeleteSavedSeason}
             onCreateSeasonFromAuction={(id) => void handleOpenSquadReadyFromAuctionId(id)}
             onExportAuction={handleExportAuction}
             onExportSeason={handleExportSeason}

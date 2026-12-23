@@ -4,6 +4,7 @@ import type { SavedAuctionMeta, SavedSeasonMeta } from '../../shared/types.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
 import { SaveGameButton } from './PortableSaveModals.tsx';
+import { SERVER_DELETE_LOCAL_BACKUP_NOTE } from '../dataSafety.ts';
 
 interface SavedGamesViewProps {
   savedAuctions: SavedAuctionMeta[];
@@ -11,16 +12,19 @@ interface SavedGamesViewProps {
   loading: boolean;
   onStartNewAuction: () => void;
   onResumeAuction: (id: string) => void;
-  onDeleteAuction: (id: string) => void;
+  onDeleteAuction: (id: string) => void | boolean | Promise<void | boolean>;
   onOpenSeason: (id: string) => void;
-  onDeleteSeason: (id: string) => void;
+  onDeleteSeason: (id: string) => void | boolean | Promise<void | boolean>;
   onCreateSeasonFromAuction: (auctionId: string) => void;
-  onExportAuction: (id: string, name: string) => Promise<void>;
-  onExportSeason: (id: string, name: string) => Promise<void>;
-  onSaveGame?: () => void | Promise<void>;
+  onExportAuction: (id: string, name: string) => Promise<void | boolean>;
+  onExportSeason: (id: string, name: string) => Promise<void | boolean>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   canSaveActiveGame?: boolean;
   savingPortable?: boolean;
-  onSavePortableEntry?: (params: { auctionId?: string; seasonId?: string }) => Promise<void>;
+  onSavePortableEntry?: (params: {
+    auctionId?: string;
+    seasonId?: string;
+  }) => Promise<void | boolean>;
   onOpenRestoreModal?: () => void;
   onOpenSaveHistory?: () => void;
   onImportBackup: (
@@ -50,10 +54,47 @@ export function SavedGamesView({
   onImportBackup
 }: SavedGamesViewProps) {
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [pendingConflictPayload, setPendingConflictPayload] = useState<unknown | null>(null);
   const [busyBackup, setBusyBackup] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const resetDeleteConfirm = () => {
+    if (deletingKey !== null) return;
+    setConfirmDeleteKey(null);
+  };
+
+  const handleConfirmDelete = async (
+    delKey: string,
+    label: string,
+    action: () => void | boolean | Promise<void | boolean>
+  ) => {
+    if (deletingKey !== null) return;
+    setBackupNotice(null);
+    setDeletingKey(delKey);
+    try {
+      const outcome = await action();
+      if (outcome === false) {
+        setBackupNotice({
+          type: 'err',
+          text: `Unable to delete "${label}". The saved game was not removed.`
+        });
+        return;
+      }
+      setConfirmDeleteKey(null);
+    } catch (err) {
+      setBackupNotice({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? `Unable to delete "${label}" (${err.message}).`
+            : `Unable to delete "${label}".`
+      });
+    } finally {
+      setDeletingKey(null);
+    }
+  };
 
   const handleFileSelected = async (file: File | undefined) => {
     if (!file) return;
@@ -284,24 +325,32 @@ export function SavedGamesView({
                         </button>
 
                         {confirmDeleteKey === delKey ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setConfirmDeleteKey(null);
-                                onDeleteSeason(s.id);
-                              }}
-                              className="rounded-lg border border-red-500/40 bg-red-500/20 px-2.5 py-2 text-xs font-semibold text-red-200 cursor-pointer"
-                            >
-                              Confirm
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteKey(null)}
-                              className="text-xs text-slate-400 hover:text-white cursor-pointer"
-                            >
-                              Cancel
-                            </button>
+                          <div className="flex flex-col items-end gap-1.5 max-w-xs">
+                            <p className="text-[11px] text-amber-200/90 text-right leading-snug">
+                              Are you sure you want to delete this game? {SERVER_DELETE_LOCAL_BACKUP_NOTE}
+                            </p>
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={deletingKey === delKey}
+                                onClick={() =>
+                                  void handleConfirmDelete(delKey, s.tournamentName, () =>
+                                    onDeleteSeason(s.id)
+                                  )
+                                }
+                                className="rounded-lg border border-red-500/40 bg-red-500/20 px-2.5 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-500/30 disabled:opacity-50 cursor-pointer"
+                              >
+                                {deletingKey === delKey ? 'Deleting...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingKey === delKey}
+                                onClick={resetDeleteConfirm}
+                                className="text-xs text-slate-400 hover:text-white disabled:opacity-50 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <button
@@ -415,24 +464,32 @@ export function SavedGamesView({
                         </button>
 
                         {confirmDeleteKey === delKey ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setConfirmDeleteKey(null);
-                                onDeleteAuction(a.id);
-                              }}
-                              className="rounded-lg border border-red-500/40 bg-red-500/20 px-2.5 py-2 text-xs font-semibold text-red-200 cursor-pointer"
-                            >
-                              Confirm
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteKey(null)}
-                              className="text-xs text-slate-400 hover:text-white cursor-pointer"
-                            >
-                              Cancel
-                            </button>
+                          <div className="flex flex-col items-end gap-1.5 max-w-xs">
+                            <p className="text-[11px] text-amber-200/90 text-right leading-snug">
+                              Are you sure you want to delete this game? {SERVER_DELETE_LOCAL_BACKUP_NOTE}
+                            </p>
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={deletingKey === delKey}
+                                onClick={() =>
+                                  void handleConfirmDelete(delKey, a.auctionName, () =>
+                                    onDeleteAuction(a.id)
+                                  )
+                                }
+                                className="rounded-lg border border-red-500/40 bg-red-500/20 px-2.5 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-500/30 disabled:opacity-50 cursor-pointer"
+                              >
+                                {deletingKey === delKey ? 'Deleting...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingKey === delKey}
+                                onClick={resetDeleteConfirm}
+                                className="text-xs text-slate-400 hover:text-white disabled:opacity-50 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
                           </div>
                         ) : (
                           <button

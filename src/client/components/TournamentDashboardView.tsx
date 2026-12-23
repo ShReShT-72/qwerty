@@ -19,7 +19,7 @@ interface TournamentDashboardViewProps {
   onOpenStandings: () => void;
   onOpenSetup: () => void;
   onOpenSquadReview: () => void;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   savingPortable?: boolean;
 }
 

@@ -19,6 +19,8 @@ import { FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { IPL_VENUES, VENUE_BY_ID } from '../../data/venues.ts';
 import {
   formatOversFromBalls,
+  getActiveInnings,
+  getActiveSuperOverRound,
   getImpactSwapOptions,
   recommendImpactSubstitution
 } from '../../engine/cricketMatchEngine.ts';
@@ -37,6 +39,7 @@ import type {
 } from '../../shared/types.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
 import { SaveGameButton } from './PortableSaveModals.tsx';
+import { executeBackupDownloadGuard } from '../dataSafety.ts';
 
 interface LiveMatchCentreViewProps {
   season: SeasonSnapshot;
@@ -59,7 +62,7 @@ interface LiveMatchCentreViewProps {
   onDeleteMatch?: (fixtureId: string) => Promise<void>;
   onBackToFixtures: () => void;
   onOpenStandings: () => void;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   savingPortable?: boolean;
 }
 
@@ -80,10 +83,12 @@ function ballBubbleClass(label: string): string {
 
 function InningsCardSection({
   innings,
-  season
+  season,
+  titleOverride
 }: {
   innings: InningsScorecard;
   season: SeasonSnapshot;
+  titleOverride?: string;
 }) {
   const batTeam = season.franchises[innings.battingFranchise];
   const bowlTeam = season.franchises[innings.bowlingFranchise];
@@ -111,7 +116,8 @@ function InningsCardSection({
         <div className="flex items-center gap-2.5">
           <FranchiseEmblem code={innings.battingFranchise} size="sm" />
           <span className="font-display text-xl font-extrabold text-white">
-            {batTeam.name} ({innings.inningsNumber === 1 ? '1st Innings' : '2nd Innings'})
+            {titleOverride ??
+              `${batTeam.name} (${innings.inningsNumber === 1 ? '1st Innings' : '2nd Innings'})`}
           </span>
         </div>
         <div className="font-mono text-base font-extrabold text-amber-400 tabular-nums">
@@ -278,6 +284,9 @@ export function LiveMatchCentreView({
   const [selectedReplaceId, setSelectedReplaceId] = useState('');
   const [impactConfirmStep, setImpactConfirmStep] = useState(false);
   const [confirmDeleteMatch, setConfirmDeleteMatch] = useState(false);
+  const [deleteBackupDone, setDeleteBackupDone] = useState(false);
+  const [deleteBackupBusy, setDeleteBackupBusy] = useState(false);
+  const [deleteBackupError, setDeleteBackupError] = useState<string | null>(null);
 
   const matchState = fixture.matchState;
   const venue = VENUE_BY_ID[fixture.venueId] ?? IPL_VENUES[0];
@@ -291,6 +300,9 @@ export function LiveMatchCentreView({
 
   useEffect(() => {
     setConfirmDeleteMatch(false);
+    setDeleteBackupDone(false);
+    setDeleteBackupBusy(false);
+    setDeleteBackupError(null);
   }, [fixture.id]);
 
   if (!matchState) {
@@ -311,9 +323,13 @@ export function LiveMatchCentreView({
     );
   }
 
-  const innings = matchState.innings[matchState.currentInningsIndex]!;
+  const activeSuperOverRound = getActiveSuperOverRound(matchState);
+  const superOverState = matchState.superOver ?? null;
+  const isInSuperOver = Boolean(activeSuperOverRound);
+  const innings = getActiveInnings(matchState) ?? matchState.innings[0];
   const inn1 = matchState.innings[0];
   const inn2 = matchState.innings[1];
+  const wicketsRemainingInSO = isInSuperOver ? Math.max(0, 2 - innings.wickets) : null;
 
   const batTeam = season.franchises[innings.battingFranchise];
   const bowlTeam = season.franchises[innings.bowlingFranchise];
@@ -361,6 +377,8 @@ export function LiveMatchCentreView({
     !matchState.controlSettings.fullAutoMatch &&
     !matchState.controlSettings.autoImpactPlayer &&
     season.tournamentConfig.impactPlayerEnabled &&
+    !isInSuperOver &&
+    matchState.phase !== 'SUPER_OVER_BREAK' &&
     matchState.phase !== 'COMPLETED';
   const usedManualImpact = controlledSide ? matchState.impactSubUsed[controlledSide] : null;
   const persistentImpactOpts =
@@ -444,32 +462,74 @@ export function LiveMatchCentreView({
           )}
           {onDeleteMatch && (
             confirmDeleteMatch ? (
-              <div className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-xs">
-                <span className="text-red-200 font-medium">Reset match?</span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirmDeleteMatch(false);
-                    void onDeleteMatch(fixture.id);
-                  }}
-                  className="rounded bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-400 cursor-pointer"
-                >
-                  Confirm
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteMatch(false)}
-                  className="px-1.5 py-1 text-[11px] text-slate-300 hover:text-white cursor-pointer"
-                >
-                  Cancel
-                </button>
+              <div className="flex flex-col items-end gap-1">
+                <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-xs">
+                  <span className="text-red-200 font-medium">Reset match?</span>
+                  {onSaveGame && !deleteBackupDone && (
+                    <button
+                      type="button"
+                      disabled={busy || deleteBackupBusy}
+                      onClick={() => {
+                        if (deleteBackupBusy || deleteBackupDone) return;
+                        setDeleteBackupBusy(true);
+                        setDeleteBackupError(null);
+                        void executeBackupDownloadGuard(onSaveGame).then((guard) => {
+                          setDeleteBackupBusy(false);
+                          if (guard.ok) {
+                            setDeleteBackupDone(true);
+                          } else {
+                            setDeleteBackupError(guard.error ?? 'Backup download failed.');
+                          }
+                        });
+                      }}
+                      className="rounded border border-emerald-400/45 bg-emerald-500/15 px-2 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
+                    >
+                      {deleteBackupBusy ? 'Downloading...' : 'Download Backup First'}
+                    </button>
+                  )}
+                  {onSaveGame && deleteBackupDone && (
+                    <span className="text-[11px] font-semibold text-emerald-300">Backup saved</span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy || deleteBackupBusy || (Boolean(onSaveGame) && !deleteBackupDone)}
+                    onClick={() => {
+                      setConfirmDeleteMatch(false);
+                      setDeleteBackupDone(false);
+                      setDeleteBackupError(null);
+                      void onDeleteMatch(fixture.id);
+                    }}
+                    className="rounded bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-400 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteMatch(false);
+                      setDeleteBackupDone(false);
+                      setDeleteBackupError(null);
+                    }}
+                    className="px-1.5 py-1 text-[11px] text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                {deleteBackupError && (
+                  <p className="text-[11px] font-medium text-red-300 max-w-xs text-right">
+                    {deleteBackupError}
+                  </p>
+                )}
               </div>
             ) : (
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => setConfirmDeleteMatch(true)}
+                onClick={() => {
+                  setConfirmDeleteMatch(true);
+                  setDeleteBackupDone(false);
+                  setDeleteBackupError(null);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/20 disabled:opacity-50 cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -497,13 +557,43 @@ export function LiveMatchCentreView({
       </header>
 
       {/* Main Live Scoreboard Banner */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#0B111E] p-6 space-y-5">
+      <section
+        className={`rounded-xl border p-6 space-y-5 ${
+          isInSuperOver
+            ? 'border-amber-400/50 bg-[#12101A]'
+            : 'border-white/[0.08] bg-[#0B111E]'
+        }`}
+      >
+        {isInSuperOver && activeSuperOverRound && superOverState && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/25 pb-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-mono font-extrabold tracking-widest text-amber-300">
+                <Flame className="h-3.5 w-3.5" />
+                SUPER OVER #{activeSuperOverRound.roundNumber} ·{' '}
+                {innings.inningsNumber === 1 ? '1ST INNINGS' : '2ND INNINGS CHASE'}
+              </span>
+              <span className="text-slate-500">·</span>
+              <span className="text-slate-200 font-semibold">
+                {innings.battingFranchise} batting vs {innings.bowlingFranchise} bowling
+              </span>
+            </div>
+            <span className="font-mono text-slate-300 tabular-nums">
+              Regulation Tied: {fixture.homeFranchise} {superOverState.regulationHomeScoreText} ·{' '}
+              {fixture.awayFranchise} {superOverState.regulationAwayScoreText}
+            </span>
+          </div>
+        )}
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-4">
             <FranchiseEmblem code={innings.battingFranchise} size="lg" />
             <div>
               <p className="text-xs font-semibold text-amber-400">
-                {innings.inningsNumber === 1 ? '1ST INNINGS' : '2ND INNINGS CHASE'} · {batTeam.name}
+                {activeSuperOverRound
+                  ? `SUPER OVER #${activeSuperOverRound.roundNumber} (${innings.inningsNumber === 1 ? '1ST INN' : 'CHASE'})`
+                  : innings.inningsNumber === 1
+                    ? '1ST INNINGS'
+                    : '2ND INNINGS CHASE'}{' '}
+                · {batTeam.name}
                 {matchState.controlledFranchise === innings.battingFranchise && ' (YOU)'}
               </p>
               <div className="mt-1 flex items-baseline gap-3">
@@ -515,7 +605,15 @@ export function LiveMatchCentreView({
                 </span>
               </div>
               <p className="mt-1 font-mono text-xs text-slate-400 tabular-nums">
-                CRR {formatRate(innings.runs, innings.legalBalls)}
+                {isInSuperOver && wicketsRemainingInSO !== null ? (
+                  <>
+                    <strong className="text-white">{ballsRemaining}</strong> legal balls left ·{' '}
+                    <strong className="text-amber-300">{wicketsRemainingInSO}</strong>{' '}
+                    {wicketsRemainingInSO === 1 ? 'wicket' : 'wickets'} in hand (all out at 2)
+                  </>
+                ) : (
+                  <>CRR {formatRate(innings.runs, innings.legalBalls)}</>
+                )}
                 {innings.inningsNumber === 2 && innings.target !== null && (
                   <>
                     {' '}
@@ -530,7 +628,16 @@ export function LiveMatchCentreView({
 
           {/* 1st Innings Summary / Partnership / Current Over Strip */}
           <div className="flex flex-col items-start lg:items-end gap-2.5 text-xs">
-            {innings.inningsNumber === 2 && (
+            {activeSuperOverRound && innings.inningsNumber === 2 && (
+              <p className="font-mono text-slate-300 tabular-nums">
+                SO #{activeSuperOverRound.roundNumber} 1st Inn ({activeSuperOverRound.innings[0].battingFranchise}):{' '}
+                <strong className="text-white">
+                  {activeSuperOverRound.innings[0].runs}/{activeSuperOverRound.innings[0].wickets}
+                </strong>{' '}
+                ({formatOversFromBalls(activeSuperOverRound.innings[0].legalBalls)} ov)
+              </p>
+            )}
+            {!activeSuperOverRound && innings.inningsNumber === 2 && (
               <p className="font-mono text-slate-300 tabular-nums">
                 {inn1.battingFranchise} 1st Innings: <strong className="text-white">{inn1.runs}/{inn1.wickets}</strong> ({formatOversFromBalls(inn1.legalBalls)} ov)
               </p>
@@ -661,8 +768,8 @@ export function LiveMatchCentreView({
               {matchState.result.marginText}
             </h2>
             <p className="font-mono text-xs text-slate-300 tabular-nums">
-              {fixture.homeFranchise}: {matchState.result.homeScoreText} · {fixture.awayFranchise}:{' '}
-              {matchState.result.awayScoreText}
+              Regulation: {fixture.homeFranchise} {matchState.result.homeScoreText} ·{' '}
+              {fixture.awayFranchise} {matchState.result.awayScoreText}
               {matchState.result.playerOfTheMatchName && (
                 <span className="text-amber-300 font-semibold">
                   {' '}
@@ -670,6 +777,11 @@ export function LiveMatchCentreView({
                 </span>
               )}
             </p>
+            {matchState.result.superOverPlayed && matchState.result.superOverSummaryText && (
+              <p className="font-mono text-xs font-semibold text-amber-300 tabular-nums">
+                Super Over Result: {matchState.result.superOverSummaryText}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
@@ -752,13 +864,54 @@ export function LiveMatchCentreView({
         </section>
       )}
 
+      {matchState.phase === 'SUPER_OVER_BREAK' && activeSuperOverRound && superOverState && (
+        <section className="rounded-xl border border-amber-400/50 bg-amber-500/[0.1] p-6 space-y-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <p className="flex items-center gap-1.5 font-mono text-xs font-bold tracking-widest text-amber-300">
+                <Flame className="h-4 w-4" />
+                {activeSuperOverRound.innings[0].isCompleted
+                  ? `SUPER OVER #${activeSuperOverRound.roundNumber} INNINGS BREAK`
+                  : activeSuperOverRound.roundNumber > 1
+                    ? `SUPER OVER #${activeSuperOverRound.roundNumber - 1} TIED — NEXT SUPER OVER`
+                    : 'MATCH TIED — SUPER OVER REQUIRED'}
+              </p>
+              <h2 className="font-display text-3xl font-extrabold text-white">
+                {activeSuperOverRound.innings[0].isCompleted
+                  ? `${activeSuperOverRound.secondBattingFranchise} need ${activeSuperOverRound.innings[0].runs + 1} from 6 balls`
+                  : `Super Over #${activeSuperOverRound.roundNumber}: ${activeSuperOverRound.firstBattingFranchise} bat first`}
+              </h2>
+              <p className="font-mono text-xs text-slate-200 tabular-nums">
+                Regulation: {fixture.homeFranchise} {superOverState.regulationHomeScoreText} ·{' '}
+                {fixture.awayFranchise} {superOverState.regulationAwayScoreText} · Max 6 legal balls · 3 batters · 2 wickets all out
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onSubmitDecision({ type: 'START_SECOND_INNINGS' })}
+              className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-6 py-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>
+                {activeSuperOverRound.innings[0].isCompleted
+                  ? `Start SO #${activeSuperOverRound.roundNumber} Chase`
+                  : `Start Super Over #${activeSuperOverRound.roundNumber}`}
+              </span>
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* MANUAL BOWLER SELECTION BEFORE OVER */}
       {matchState.phase === 'WAITING_BOWLER' && pd?.type === 'SELECT_BOWLER' && (
         <section className="rounded-xl border border-sky-400/45 bg-[#0B1424] p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="font-mono text-xs font-bold tracking-widest text-sky-400">
-                MANUAL BOWLING DECISION REQUIRED · {pd.teamCode}
+                {pd.isSuperOver
+                  ? `SUPER OVER #${pd.superOverNumber ?? 1} · MANUAL BOWLER DECISION · ${pd.teamCode}`
+                  : `MANUAL BOWLING DECISION REQUIRED · ${pd.teamCode}`}
               </p>
               <h2 className="mt-0.5 font-display text-2xl font-extrabold text-white">
                 {pd.promptTitle}
@@ -766,7 +919,9 @@ export function LiveMatchCentreView({
               <p className="text-xs text-slate-300">{pd.promptDescription}</p>
             </div>
             <span className="font-mono text-xs text-slate-400 tabular-nums">
-              Max {season.tournamentConfig.maxOversPerBowler} overs / bowler
+              {pd.isSuperOver
+                ? '1 over max (6 legal balls)'
+                : `Max ${season.tournamentConfig.maxOversPerBowler} overs / bowler`}
             </span>
           </div>
 
@@ -810,13 +965,15 @@ export function LiveMatchCentreView({
       {matchState.phase === 'WAITING_NEXT_BATTER' && pd?.type === 'SELECT_NEXT_BATTER' && (
         <section className="rounded-xl border border-amber-400/45 bg-[#13120B] p-6 space-y-4">
           <div>
-            <p className="font-mono text-xs font-bold tracking-widest text-amber-400">
-              WICKET FALLEN · MANUAL BATTING ORDER DECISION ({pd.teamCode})
-            </p>
-            <h2 className="mt-0.5 font-display text-2xl font-extrabold text-white">
-              {pd.promptTitle}
-            </h2>
-            <p className="text-xs text-slate-300">{pd.promptDescription}</p>
+              <p className="font-mono text-xs font-bold tracking-widest text-amber-400">
+                {pd.isSuperOver
+                  ? `SUPER OVER #${pd.superOverNumber ?? 1} · NOMINATE BATTER (MAX 3) · ${pd.teamCode}`
+                  : `WICKET FALLEN · MANUAL BATTING ORDER DECISION (${pd.teamCode})`}
+              </p>
+              <h2 className="mt-0.5 font-display text-2xl font-extrabold text-white">
+                {pd.promptTitle}
+              </h2>
+              <p className="text-xs text-slate-300">{pd.promptDescription}</p>
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -1261,8 +1418,38 @@ export function LiveMatchCentreView({
 
         {tab === 'SCORECARD' && (
           <div className="space-y-6">
-            {inn2 && <InningsCardSection innings={inn2} season={season} />}
-            <InningsCardSection innings={inn1} season={season} />
+            {superOverState && superOverState.rounds.length > 0 && (
+              <div className="space-y-4">
+                <p className="font-mono text-xs font-bold tracking-widest text-amber-300">
+                  SUPER OVER SCORECARDS (SEPARATE FROM REGULATION STATS & NRR)
+                </p>
+                {[...superOverState.rounds].reverse().map((round) => (
+                  <div key={round.roundNumber} className="space-y-4">
+                    {round.innings[1] && (
+                      <InningsCardSection
+                        innings={round.innings[1]}
+                        season={season}
+                        titleOverride={`SO #${round.roundNumber} · ${season.franchises[round.innings[1].battingFranchise].name} (2nd Innings)`}
+                      />
+                    )}
+                    <InningsCardSection
+                      innings={round.innings[0]}
+                      season={season}
+                      titleOverride={`SO #${round.roundNumber} · ${season.franchises[round.innings[0].battingFranchise].name} (1st Innings)`}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="space-y-4">
+              {superOverState && superOverState.rounds.length > 0 && (
+                <p className="font-mono text-xs font-bold tracking-widest text-slate-400">
+                  REGULATION INNINGS SCORECARDS
+                </p>
+              )}
+              {inn2 && <InningsCardSection innings={inn2} season={season} />}
+              <InningsCardSection innings={inn1} season={season} />
+            </div>
           </div>
         )}
 

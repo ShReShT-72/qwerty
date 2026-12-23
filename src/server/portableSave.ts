@@ -8,7 +8,11 @@ import {
   normalizePlayerName,
   type HistoricalCatalogCandidate
 } from '../data/players.ts';
-import { formatOversFromBalls } from '../engine/cricketMatchEngine.ts';
+import {
+  formatOversFromBalls,
+  getActiveInnings,
+  getActiveSuperOverRound
+} from '../engine/cricketMatchEngine.ts';
 import { computeStandingsTable, computeTournamentLeaders } from '../engine/tournamentStatsEngine.ts';
 import type {
   AuctionLifecyclePhase,
@@ -388,8 +392,12 @@ export function buildPortableSaveSnapshot(input: {
   activeFixtureId?: string | null;
   activeRouteHint?: string | null;
 }): PortableGameSaveFile {
-  const auction = input.auction ? validateImportedAuctionPayload(input.auction) : null;
-  const season = input.season ? validateImportedSeasonPayload(input.season) : null;
+  const auction = input.auction
+    ? validateImportedAuctionPayload(input.auction, { validatePlayerCatalogIds: false })
+    : null;
+  const season = input.season
+    ? validateImportedSeasonPayload(input.season, { validatePlayerCatalogIds: false })
+    : null;
   if (!auction && !season) {
     throw new Error('Cannot generate save snapshot: neither auction nor tournament season exists.');
   }
@@ -510,7 +518,11 @@ export function validatePortableSaveIntegrity(
   if (save.auction) {
     const a = options?.alreadyNormalized
       ? save.auction
-      : validateImportedAuctionPayload(save.auction, { clone: false, hydrateEnrichment: false });
+      : validateImportedAuctionPayload(save.auction, {
+          clone: false,
+          hydrateEnrichment: false,
+          validatePlayerCatalogIds: false
+        });
     if (!VALID_AUCTION_PHASES.has(a.phase)) {
       throw new Error(`Invalid auction phase "${String(a.phase)}".`);
     }
@@ -596,7 +608,11 @@ export function validatePortableSaveIntegrity(
   if (save.season) {
     const s = options?.alreadyNormalized
       ? save.season
-      : validateImportedSeasonPayload(save.season, { clone: false, hydrateEnrichment: false });
+      : validateImportedSeasonPayload(save.season, {
+          clone: false,
+          hydrateEnrichment: false,
+          validatePlayerCatalogIds: false
+        });
     if (save.auction && s.sourceAuctionId !== save.auction.id) {
       throw new Error(
         `Referential mismatch: season sourceAuctionId (${s.sourceAuctionId}) does not match auction id (${save.auction.id}).`
@@ -1380,9 +1396,17 @@ export function parseAndMigratePortableSave(
     let auction: AuctionState | null = null;
     let season: SeasonSnapshot | null = null;
     if (raw.kind === 'AUCTION') {
-      auction = validateImportedAuctionPayload(raw, { clone: cloneEntities, hydrateEnrichment: false });
+      auction = validateImportedAuctionPayload(raw, {
+        clone: cloneEntities,
+        hydrateEnrichment: false,
+        validatePlayerCatalogIds: false
+      });
     } else if (raw.kind === 'SEASON') {
-      season = validateImportedSeasonPayload(raw, { clone: cloneEntities, hydrateEnrichment: false });
+      season = validateImportedSeasonPayload(raw, {
+        clone: cloneEntities,
+        hydrateEnrichment: false,
+        validatePlayerCatalogIds: false
+      });
     } else {
       throw new Error('Unsupported legacy backup kind: expected AUCTION or SEASON.');
     }
@@ -1464,10 +1488,18 @@ export function parseAndMigratePortableSave(
     const shouldClone = cloneEntities || catalogPlan.needsMutation;
 
     const auction = rawAuction
-      ? validateImportedAuctionPayload(rawAuction, { clone: shouldClone, hydrateEnrichment: false })
+      ? validateImportedAuctionPayload(rawAuction, {
+          clone: shouldClone,
+          hydrateEnrichment: false,
+          validatePlayerCatalogIds: false
+        })
       : null;
     const season = rawSeason
-      ? validateImportedSeasonPayload(rawSeason, { clone: shouldClone, hydrateEnrichment: false })
+      ? validateImportedSeasonPayload(rawSeason, {
+          clone: shouldClone,
+          hydrateEnrichment: false,
+          validatePlayerCatalogIds: false
+        })
       : null;
     const derivedStatsRaw = rawDerivedStats
       ? shouldClone
@@ -1587,10 +1619,18 @@ export function parseAndMigratePortableSave(
   const shouldClone = cloneEntities || catalogPlan.needsMutation;
 
   const auction = rawAuction
-    ? validateImportedAuctionPayload(rawAuction, { clone: shouldClone, hydrateEnrichment: false })
+    ? validateImportedAuctionPayload(rawAuction, {
+        clone: shouldClone,
+        hydrateEnrichment: false,
+        validatePlayerCatalogIds: false
+      })
     : null;
   const season = rawSeason
-    ? validateImportedSeasonPayload(rawSeason, { clone: shouldClone, hydrateEnrichment: false })
+    ? validateImportedSeasonPayload(rawSeason, {
+        clone: shouldClone,
+        hydrateEnrichment: false,
+        validatePlayerCatalogIds: false
+      })
     : null;
   const derivedStats = rawDerivedStats
     ? shouldClone
@@ -1655,10 +1695,12 @@ export function buildPortableSavePreview(
   let liveMatchSummary: PortableSavePreview['liveMatchSummary'] = null;
   if (activeFixture?.matchState) {
     const ms = activeFixture.matchState;
-    const innIdx = Math.max(0, ms.currentInningsIndex);
-    const inn = ms.innings[innIdx] ?? ms.innings[0];
+    const activeRound = getActiveSuperOverRound(ms);
+    const inn = getActiveInnings(ms) ?? ms.innings[0];
     const scoreLine = inn
-      ? `${inn.battingFranchise} ${inn.runs}/${inn.wickets} (${formatOversFromBalls(inn.legalBalls)} ov)`
+      ? activeRound
+        ? `SO #${activeRound.roundNumber} · ${inn.battingFranchise} ${inn.runs}/${inn.wickets} (${formatOversFromBalls(inn.legalBalls)} ov)`
+        : `${inn.battingFranchise} ${inn.runs}/${inn.wickets} (${formatOversFromBalls(inn.legalBalls)} ov)`
       : 'Match Ready';
     liveMatchSummary = {
       fixtureId: activeFixture.id,
@@ -1715,7 +1757,62 @@ export function buildPortableSavePreview(
       existingAuctionName: existing.existingAuction?.config.auctionName ?? null,
       seasonExists: Boolean(existing.existingSeason),
       existingSeasonName: existing.existingSeason?.tournamentConfig.tournamentName ?? null
-    }
+    },
+    verificationSummary: (() => {
+      const sourceFranchises = s?.franchises ?? a?.franchises ?? null;
+      const franchiseSquadCounts = FRANCHISES.map((f) => ({
+        code: f.code,
+        squadCount: sourceFranchises?.[f.code]?.squad.length ?? 0
+      }));
+      const totalOwnedPlayersCount = franchiseSquadCounts.reduce(
+        (sum, row) => sum + row.squadCount,
+        0
+      );
+      let standingsSummary: NonNullable<PortableSavePreview['verificationSummary']>['standingsSummary'] =
+        null;
+      let orangeCap: NonNullable<PortableSavePreview['verificationSummary']>['orangeCap'] = null;
+      let purpleCap: NonNullable<PortableSavePreview['verificationSummary']>['purpleCap'] = null;
+
+      if (s) {
+        const computedStandings = computeStandingsTable(s);
+        standingsSummary = computedStandings.map((row) => ({
+          code: row.franchiseCode,
+          played: row.played,
+          points: row.points,
+          nrr: row.netRunRate
+        }));
+        const leaders = computeTournamentLeaders(s);
+        const topBat = leaders.topBatters[0];
+        if (topBat) {
+          orangeCap = {
+            playerName: topBat.playerName,
+            teamCode: topBat.franchiseCode,
+            runs: topBat.runs
+          };
+        }
+        const topBowl = leaders.topBowlers[0];
+        if (topBowl) {
+          purpleCap = {
+            playerName: topBowl.playerName,
+            teamCode: topBowl.franchiseCode,
+            wickets: topBowl.wickets
+          };
+        }
+      }
+
+      const pendingDecision = activeFixture?.matchState?.pendingDecision ?? null;
+      return {
+        auctionCompleted: a ? a.phase === 'COMPLETED' : null,
+        soldPlayersCount: a ? a.soldPlayers.length : null,
+        totalOwnedPlayersCount,
+        franchiseSquadCounts,
+        standingsSummary,
+        orangeCap,
+        purpleCap,
+        pendingDecisionType: pendingDecision?.type ?? null,
+        pendingDecisionTeam: pendingDecision?.teamCode ?? null
+      };
+    })()
   };
 }
 

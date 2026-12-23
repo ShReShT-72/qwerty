@@ -83,6 +83,9 @@ export function getMaxAllowedBidForFranchise(
   franchise: FranchiseState,
   config: AuctionConfig
 ): number {
+  if (franchise.isHuman) {
+    return Math.max(0, franchise.purseRemainingLakhs);
+  }
   const currentSize = franchise.squad.length;
   const slotsNeededAfterThis = Math.max(0, config.minSquadSize - (currentSize + 1));
   const mandatoryReserve = slotsNeededAfterThis * MIN_PLAYER_RESERVE_LAKHS;
@@ -131,12 +134,14 @@ export function canFranchiseBid(
       reason: `Insufficient purse (${formatLakhs(franchise.purseRemainingLakhs)} remaining).`
     };
   }
-  const maxSafeBid = getMaxAllowedBidForFranchise(franchise, config);
-  if (bidAmountLakhs > maxSafeBid) {
-    return {
-      allowed: false,
-      reason: `Must reserve funds to reach ${config.minSquadSize} minimum players (max safe bid ${formatLakhs(maxSafeBid)}).`
-    };
+  if (!franchise.isHuman) {
+    const maxSafeBid = getMaxAllowedBidForFranchise(franchise, config);
+    if (bidAmountLakhs > maxSafeBid) {
+      return {
+        allowed: false,
+        reason: `Must reserve funds to reach ${config.minSquadSize} minimum players (max safe bid ${formatLakhs(maxSafeBid)}).`
+      };
+    }
   }
 
   const {

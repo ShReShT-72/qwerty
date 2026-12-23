@@ -487,7 +487,7 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
     }
   },
   "p_stubbs": {
-    "role": "Wicketkeeper Batter",
+    "role": "Batter",
     "battingStyle": "Right-hand bat",
     "bowlingStyle": "Right-arm offbreak",
     "tacticalTags": [

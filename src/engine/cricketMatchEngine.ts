@@ -18,6 +18,8 @@ import type {
   PlayingRole,
   SeasonFranchiseSnapshot,
   SeasonSnapshot,
+  SuperOverRound,
+  SuperOverState,
   TeamMatchSelection,
   TournamentFixture,
   TournamentPlayerRecord,
@@ -129,6 +131,140 @@ function isTeamHumanControlled(matchState: LiveMatchState, teamCode: FranchiseCo
     matchState.controlMode === 'MANUAL_SINGLE_TEAM' &&
     matchState.controlledFranchise === teamCode
   );
+}
+
+export function isInActiveSuperOver(matchState: LiveMatchState): boolean {
+  return Boolean(matchState.superOver && !matchState.superOver.winner);
+}
+
+export function getActiveSuperOverRound(matchState: LiveMatchState): SuperOverRound | null {
+  const so = matchState.superOver;
+  if (!so || so.winner || so.rounds.length === 0) return null;
+  return so.rounds[so.rounds.length - 1] ?? null;
+}
+
+export function getActiveInnings(matchState: LiveMatchState): InningsScorecard | null {
+  const activeRound = getActiveSuperOverRound(matchState);
+  if (activeRound) {
+    return activeRound.innings[activeRound.currentInningsIndex] ?? activeRound.innings[0];
+  }
+  return matchState.innings[matchState.currentInningsIndex] ?? null;
+}
+
+function getSuperOverInningsSide(round: SuperOverRound): 'first' | 'second' {
+  return round.currentInningsIndex === 0 ? 'first' : 'second';
+}
+
+function getPreviousSuperOverBowlerId(
+  matchState: LiveMatchState,
+  currentRoundNumber: number,
+  bowlingFranchise: FranchiseCode
+): string | null {
+  const so = matchState.superOver;
+  if (!so || currentRoundNumber <= 1) return null;
+  const prevRound = so.rounds.find((r) => r.roundNumber === currentRoundNumber - 1);
+  if (!prevRound) return null;
+  if (prevRound.secondBattingFranchise === bowlingFranchise) {
+    return prevRound.designatedBowlers.first;
+  }
+  if (prevRound.firstBattingFranchise === bowlingFranchise) {
+    return prevRound.designatedBowlers.second;
+  }
+  return null;
+}
+
+function getEligibleSuperOverBatters(
+  innings: InningsScorecard,
+  round: SuperOverRound
+): string[] {
+  const side = getSuperOverInningsSide(round);
+  const nominated = round.nominatedBatters[side];
+  // Super Over allows at most 3 nominated batters per team per round
+  if (nominated.length >= 3 || innings.wickets >= 2) {
+    return [];
+  }
+  const nominatedSet = new Set(nominated);
+  return innings.battingCard
+    .filter(
+      (b) =>
+        !b.isOut &&
+        !nominatedSet.has(b.playerId) &&
+        b.playerId !== innings.strikerId &&
+        b.playerId !== innings.nonStrikerId
+    )
+    .sort((a, b) => a.battingPosition - b.battingPosition)
+    .map((b) => b.playerId);
+}
+
+function selectAISuperOverBatter(
+  innings: InningsScorecard,
+  round: SuperOverRound,
+  battingTeam: SeasonFranchiseSnapshot
+): string | null {
+  const eligibleIds = getEligibleSuperOverBatters(innings, round);
+  if (eligibleIds.length === 0) return null;
+
+  let bestId = eligibleIds[0];
+  let bestScore = -Infinity;
+  for (let i = 0; i < eligibleIds.length; i++) {
+    const p = findPlayer(battingTeam, eligibleIds[i]);
+    const attrs = getSafePlayerAttrs(p);
+    const score =
+      attrs.powerHitting * 0.45 +
+      attrs.finishing * 0.4 +
+      attrs.recentForm * 0.1 +
+      getPlayerBattingRating(p!) * 0.15 -
+      i * 1.2;
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = eligibleIds[i];
+    }
+  }
+  return bestId;
+}
+
+function getEligibleSuperOverBowlers(
+  matchState: LiveMatchState,
+  round: SuperOverRound,
+  innings: InningsScorecard,
+  bowlingTeam: SeasonFranchiseSnapshot,
+  bowlingActiveXIIds: string[],
+  bowlingSelection: TeamMatchSelection
+): string[] {
+  const prevBowlerId = getPreviousSuperOverBowlerId(
+    matchState,
+    round.roundNumber,
+    innings.bowlingFranchise
+  );
+  const activePlayers = bowlingActiveXIIds
+    .map((id) => findPlayer(bowlingTeam, id))
+    .filter((p): p is TournamentPlayerRecord => Boolean(p));
+
+  const excludePrev = (list: TournamentPlayerRecord[]) => {
+    if (!prevBowlerId) return list;
+    const filtered = list.filter((p) => p.playerId !== prevBowlerId);
+    return filtered.length > 0 ? filtered : list;
+  };
+
+  let candidates = excludePrev(activePlayers.filter((p) => isEligibleBowler(p)));
+  if (candidates.length === 0) {
+    candidates = excludePrev(
+      activePlayers.filter((p) => p.playerId !== bowlingSelection.wicketkeeperId)
+    );
+  }
+  if (candidates.length === 0) {
+    candidates = excludePrev(activePlayers);
+  }
+
+  candidates.sort((a, b) => {
+    const aAttrs = getSafePlayerAttrs(a);
+    const bAttrs = getSafePlayerAttrs(b);
+    const aScore = getPlayerBowlingRating(a) * 0.6 + aAttrs.deathBowling * 0.4;
+    const bScore = getPlayerBowlingRating(b) * 0.6 + bAttrs.deathBowling * 0.4;
+    return bScore - aScore;
+  });
+
+  return candidates.map((p) => p.playerId);
 }
 
 function findPlayer(team: SeasonFranchiseSnapshot, playerId: string): TournamentPlayerRecord | undefined {
@@ -385,7 +521,9 @@ export function getImpactSwapOptions(
   if (
     !config.impactPlayerEnabled ||
     matchState.impactSubUsed[side] ||
-    matchState.phase === 'COMPLETED'
+    matchState.phase === 'COMPLETED' ||
+    matchState.phase === 'SUPER_OVER_BREAK' ||
+    isInActiveSuperOver(matchState)
   ) {
     return {
       canUse: false,
@@ -1112,76 +1250,118 @@ export function ensureNextReadyState(
   season: SeasonSnapshot,
   fixture: TournamentFixture
 ): void {
-  const innings = matchState.innings[matchState.currentInningsIndex];
-  if (!innings || matchState.phase === 'COMPLETED' || matchState.phase === 'INNINGS_BREAK') {
+  const activeRound = getActiveSuperOverRound(matchState);
+  const inSO = Boolean(activeRound);
+  const innings = getActiveInnings(matchState);
+  if (
+    !innings ||
+    matchState.phase === 'COMPLETED' ||
+    matchState.phase === 'INNINGS_BREAK' ||
+    matchState.phase === 'SUPER_OVER_BREAK'
+  ) {
     return;
   }
 
   const venue = VENUE_BY_ID[fixture.venueId] ?? IPL_VENUES[0];
   const battingTeam = season.franchises[innings.battingFranchise];
   const bowlingTeam = season.franchises[innings.bowlingFranchise];
+  const soTag = activeRound ? `[SO #${activeRound.roundNumber}] ` : '';
 
-  // 1. Check vacated crease slot (Next Batter)
-  if (!innings.strikerId || !innings.nonStrikerId) {
-    const eligibleBatters = getEligibleNextBatters(innings);
-    if (eligibleBatters.length > 0) {
-      const humanBatting =
-        isTeamHumanControlled(matchState, innings.battingFranchise) &&
-        !matchState.controlSettings.autoBattingOrder &&
-        !matchState.controlSettings.fullAutoMatch;
+  // 1. Check vacated crease slot (Next Batter — or nominated openers/3rd batter in Super Over)
+  while (!innings.strikerId || !innings.nonStrikerId) {
+    const eligibleBatters = activeRound
+      ? getEligibleSuperOverBatters(innings, activeRound)
+      : getEligibleNextBatters(innings);
+    if (eligibleBatters.length === 0) break;
 
-      if (humanBatting) {
-        const lastWicket = innings.fallOfWickets[innings.fallOfWickets.length - 1];
-        matchState.phase = 'WAITING_NEXT_BATTER';
-        matchState.pendingDecision = {
-          type: 'SELECT_NEXT_BATTER',
-          teamCode: innings.battingFranchise,
-          promptTitle: `Select Next Batter for ${innings.battingFranchise}`,
-          promptDescription: lastWicket
+    const humanBatting =
+      isTeamHumanControlled(matchState, innings.battingFranchise) &&
+      !matchState.controlSettings.autoBattingOrder &&
+      !matchState.controlSettings.fullAutoMatch;
+
+    if (humanBatting) {
+      const lastWicket = innings.fallOfWickets[innings.fallOfWickets.length - 1];
+      const slotNum = activeRound
+        ? activeRound.nominatedBatters[getSuperOverInningsSide(activeRound)].length + 1
+        : 0;
+      matchState.phase = 'WAITING_NEXT_BATTER';
+      matchState.pendingDecision = {
+        type: 'SELECT_NEXT_BATTER',
+        teamCode: innings.battingFranchise,
+        promptTitle: activeRound
+          ? `Super Over #${activeRound.roundNumber} — Select Batter #${slotNum} (${innings.battingFranchise})`
+          : `Select Next Batter for ${innings.battingFranchise}`,
+        promptDescription: activeRound
+          ? lastWicket && !innings.strikerId && !innings.nonStrikerId
+            ? `${lastWicket.batterName} dismissed. Select your 3rd nominated batter (all out at 2 wickets).`
+            : lastWicket
+              ? `${lastWicket.batterName} dismissed (${lastWicket.dismissalText}). Nominate your final batter (#${slotNum} of 3).`
+              : `Nominate batter #${slotNum} of 3 for ${innings.battingFranchise} in Super Over #${activeRound.roundNumber}.`
+          : lastWicket
             ? `${lastWicket.batterName} dismissed (${lastWicket.dismissalText}). Choose who walks in next.`
             : 'Choose the next batter to walk to the crease.',
-          eligiblePlayerIds: eligibleBatters,
-          dismissedPlayerId: lastWicket?.batterId,
-          dismissalText: lastWicket?.dismissalText
-        };
-        return;
-      }
+        eligiblePlayerIds: eligibleBatters,
+        dismissedPlayerId: lastWicket?.batterId,
+        dismissalText: lastWicket?.dismissalText,
+        isSuperOver: inSO || undefined,
+        superOverNumber: activeRound?.roundNumber
+      };
+      return;
+    }
 
-      const aiNext = selectAINextBatter(innings, battingTeam, season.tournamentConfig);
-      if (aiNext) {
-        if (!innings.strikerId) innings.strikerId = aiNext;
-        else innings.nonStrikerId = aiNext;
-        const pName = findPlayer(battingTeam, aiNext)?.name ?? aiNext;
-        matchState.commentary.push(
-          buildComment(
-            matchState,
-            innings.inningsNumber,
-            formatOversFromBalls(innings.legalBalls),
-            'INFO',
-            `${pName} strides out to the middle for ${innings.battingFranchise}.`,
-            `${innings.runs}/${innings.wickets}`
-          )
-        );
+    const aiNext = activeRound
+      ? selectAISuperOverBatter(innings, activeRound, battingTeam)
+      : selectAINextBatter(innings, battingTeam, season.tournamentConfig);
+    if (!aiNext) break;
+
+    if (!innings.strikerId) innings.strikerId = aiNext;
+    else innings.nonStrikerId = aiNext;
+
+    if (activeRound) {
+      const side = getSuperOverInningsSide(activeRound);
+      if (!activeRound.nominatedBatters[side].includes(aiNext)) {
+        activeRound.nominatedBatters[side].push(aiNext);
       }
     }
+
+    const pName = findPlayer(battingTeam, aiNext)?.name ?? aiNext;
+    matchState.commentary.push(
+      buildComment(
+        matchState,
+        innings.inningsNumber,
+        formatOversFromBalls(innings.legalBalls),
+        'INFO',
+        `${soTag}${pName} strides out to the middle for ${innings.battingFranchise}.`,
+        `${innings.runs}/${innings.wickets}`
+      )
+    );
   }
 
-  // 2. Strategic AI / Auto-Impact evaluation before an over starts (never forces manual human interruption)
-  if (innings.currentBowlerId === null) {
+  // 2. Strategic AI / Auto-Impact evaluation before an over starts (regulation only)
+  if (!inSO && innings.currentBowlerId === null) {
     evaluateStrategicAIImpactPlayers(matchState, season, fixture);
   }
 
-  // 3. Check next bowler before an over starts (including Over 1)
+  // 3. Check next bowler before an over starts (including Over 1 / Super Over)
   if (innings.currentBowlerId === null) {
     const bowlingActiveXI = getActiveTeamXIIds(matchState, fixture, innings.bowlingFranchise);
     const bowlingSelection = getTeamSelection(fixture, innings.bowlingFranchise);
-    const eligibleBowlers = getEligibleBowlersForOver(
-      innings,
-      bowlingTeam,
-      bowlingActiveXI,
-      bowlingSelection,
-      season.tournamentConfig
-    );
+    const eligibleBowlers = activeRound
+      ? getEligibleSuperOverBowlers(
+          matchState,
+          activeRound,
+          innings,
+          bowlingTeam,
+          bowlingActiveXI,
+          bowlingSelection
+        )
+      : getEligibleBowlersForOver(
+          innings,
+          bowlingTeam,
+          bowlingActiveXI,
+          bowlingSelection,
+          season.tournamentConfig
+        );
 
     const humanBowling =
       isTeamHumanControlled(matchState, innings.bowlingFranchise) &&
@@ -1195,35 +1375,54 @@ export function ensureNextReadyState(
       matchState.pendingDecision = {
         type: 'SELECT_BOWLER',
         teamCode: innings.bowlingFranchise,
-        promptTitle: `Select Bowler for Over ${overNumber}`,
-        promptDescription: innings.lastOverBowlerId
-          ? `Choose who bowls Over ${overNumber} (previous over bowler cannot bowl consecutive overs).`
-          : `Choose your opening bowler for Over ${overNumber}.`,
+        promptTitle: activeRound
+          ? `Super Over #${activeRound.roundNumber} — Select Bowler (${innings.bowlingFranchise})`
+          : `Select Bowler for Over ${overNumber}`,
+        promptDescription: activeRound
+          ? activeRound.roundNumber > 1
+            ? `Choose 1 designated bowler for Super Over #${activeRound.roundNumber} (previous Super Over bowler rested if alternatives exist).`
+            : `Choose 1 designated bowler to bowl the 6-ball Super Over for ${innings.bowlingFranchise}.`
+          : innings.lastOverBowlerId
+            ? `Choose who bowls Over ${overNumber} (previous over bowler cannot bowl consecutive overs).`
+            : `Choose your opening bowler for Over ${overNumber}.`,
         eligiblePlayerIds: eligibleBowlers,
-        overNumber
+        overNumber,
+        isSuperOver: inSO || undefined,
+        superOverNumber: activeRound?.roundNumber
       };
       return;
     }
 
-    const aiBowlerId = selectAIBowlerForOver(
-      matchState,
-      innings,
-      bowlingTeam,
-      bowlingActiveXI,
-      bowlingSelection,
-      venue,
-      season
-    );
+    const aiBowlerId = activeRound
+      ? eligibleBowlers[0]
+      : selectAIBowlerForOver(
+          matchState,
+          innings,
+          bowlingTeam,
+          bowlingActiveXI,
+          bowlingSelection,
+          venue,
+          season
+        );
+    if (!aiBowlerId) {
+      throw new Error(`No eligible bowlers available for ${bowlingTeam.code}.`);
+    }
     const bowlerPlayer = findPlayer(bowlingTeam, aiBowlerId);
     if (bowlerPlayer) ensureBowlerCardEntry(innings, bowlerPlayer);
     innings.currentBowlerId = aiBowlerId;
+    if (activeRound) {
+      const side = getSuperOverInningsSide(activeRound);
+      activeRound.designatedBowlers[side] = aiBowlerId;
+    }
     matchState.commentary.push(
       buildComment(
         matchState,
         innings.inningsNumber,
         `${overNumber - 1}.0`,
         'INFO',
-        `${bowlerPlayer?.name ?? aiBowlerId} takes the ball for Over ${overNumber}.`,
+        activeRound
+          ? `${soTag}${bowlerPlayer?.name ?? aiBowlerId} takes the ball for Super Over #${activeRound.roundNumber}.`
+          : `${bowlerPlayer?.name ?? aiBowlerId} takes the ball for Over ${overNumber}.`,
         `${innings.runs}/${innings.wickets}`
       )
     );
@@ -1345,11 +1544,254 @@ export function createLiveMatchState(
   return matchState;
 }
 
+function createSuperOverInningsScorecard(
+  matchState: LiveMatchState,
+  season: SeasonSnapshot,
+  fixture: TournamentFixture,
+  inningsNumber: 1 | 2,
+  battingFranchise: FranchiseCode,
+  bowlingFranchise: FranchiseCode,
+  target: number | null
+): InningsScorecard {
+  const batTeam = season.franchises[battingFranchise];
+  const bowlTeam = season.franchises[bowlingFranchise];
+  const batSel = getTeamSelection(fixture, battingFranchise);
+  const bowlSel = getTeamSelection(fixture, bowlingFranchise);
+  const batActiveXI = getActiveTeamXIIds(matchState, fixture, battingFranchise);
+  const bowlActiveXI = getActiveTeamXIIds(matchState, fixture, bowlingFranchise);
+
+  const card = createInningsScorecard(
+    inningsNumber,
+    battingFranchise,
+    bowlingFranchise,
+    target,
+    batTeam,
+    batSel,
+    bowlTeam,
+    bowlSel,
+    batActiveXI,
+    season.tournamentConfig,
+    bowlActiveXI
+  );
+
+  // Super Over rules: 6 legal deliveries max, batters & bowler nominated explicitly
+  card.maxBalls = 6;
+  card.strikerId = null;
+  card.nonStrikerId = null;
+  card.currentBowlerId = null;
+  return card;
+}
+
+function formatSuperOverRoundSummary(round: SuperOverRound): string {
+  const i1 = round.innings[0];
+  const i2 = round.innings[1];
+  const part1 = `${i1.battingFranchise} ${i1.runs}/${i1.wickets}`;
+  if (!i2) return `SO #${round.roundNumber}: ${part1}`;
+  const part2 = `${i2.battingFranchise} ${i2.runs}/${i2.wickets}`;
+  return `SO #${round.roundNumber}: ${part1} vs ${part2}${round.isTied ? ' (Tied)' : ''}`;
+}
+
+function beginSuperOverRound(
+  matchState: LiveMatchState,
+  season: SeasonSnapshot,
+  fixture: TournamentFixture,
+  roundNumber: number
+): void {
+  const inn1 = matchState.innings[0];
+  const inn2 = matchState.innings[1];
+  if (!inn1 || !inn2) return;
+
+  if (roundNumber > 50) {
+    throw new Error('Super Over exceeded maximum safety limit of 50 tied rounds.');
+  }
+
+  let firstBatting: FranchiseCode;
+  let secondBatting: FranchiseCode;
+
+  if (!matchState.superOver) {
+    const homeScoreInn = inn1.battingFranchise === fixture.homeFranchise ? inn1 : inn2;
+    const awayScoreInn = inn1.battingFranchise === fixture.awayFranchise ? inn1 : inn2;
+    matchState.superOver = {
+      currentRoundNumber: 1,
+      rounds: [],
+      regulationHomeScoreText: `${homeScoreInn.runs}/${homeScoreInn.wickets} (${formatOversFromBalls(homeScoreInn.legalBalls)})`,
+      regulationAwayScoreText: `${awayScoreInn.runs}/${awayScoreInn.wickets} (${formatOversFromBalls(awayScoreInn.legalBalls)})`,
+      regulationRuns: inn1.runs,
+      winner: null,
+      loser: null
+    };
+    // Competition rule: team batting second in regulation bats first in Super Over #1
+    firstBatting = inn2.battingFranchise;
+    secondBatting = inn1.battingFranchise;
+  } else {
+    const prevRound = matchState.superOver.rounds[matchState.superOver.rounds.length - 1];
+    // Standard IPL rule: team that batted second in previous Super Over bats first in the next
+    firstBatting = prevRound ? prevRound.secondBattingFranchise : inn1.battingFranchise;
+    secondBatting = prevRound ? prevRound.firstBattingFranchise : inn2.battingFranchise;
+    matchState.superOver.currentRoundNumber = roundNumber;
+  }
+
+  const soInn1 = createSuperOverInningsScorecard(
+    matchState,
+    season,
+    fixture,
+    1,
+    firstBatting,
+    secondBatting,
+    null
+  );
+
+  const round: SuperOverRound = {
+    roundNumber,
+    firstBattingFranchise: firstBatting,
+    secondBattingFranchise: secondBatting,
+    currentInningsIndex: 0,
+    innings: [soInn1, null],
+    nominatedBatters: { first: [], second: [] },
+    designatedBowlers: { first: null, second: null },
+    isTied: false,
+    winner: null
+  };
+
+  matchState.superOver.rounds.push(round);
+  matchState.pendingDecision = null;
+  matchState.impactPreviousState = null;
+
+  const headline =
+    roundNumber === 1
+      ? `MATCH TIED (${inn1.runs}/${inn1.wickets} vs ${inn2.runs}/${inn2.wickets})! Going to Super Over #1 — ${firstBatting} bat first, ${secondBatting} bowl.`
+      : `SUPER OVER #${roundNumber - 1} TIED! Going to Super Over #${roundNumber} — ${firstBatting} bat first, ${secondBatting} bowl.`;
+
+  matchState.commentary.push(
+    buildComment(
+      matchState,
+      2,
+      formatOversFromBalls(inn2.legalBalls),
+      'RESULT',
+      headline,
+      `Tied ${inn1.runs}`
+    )
+  );
+
+  const autoRun =
+    matchState.controlMode === 'AI_SIMULATE_BOTH' || matchState.controlSettings.fullAutoMatch;
+  if (autoRun) {
+    matchState.phase = 'LIVE';
+    ensureNextReadyState(matchState, season, fixture);
+  } else {
+    matchState.phase = 'SUPER_OVER_BREAK';
+  }
+  matchState.updatedAt = new Date().toISOString();
+}
+
+function resumeSuperOverBreak(
+  matchState: LiveMatchState,
+  season: SeasonSnapshot,
+  fixture: TournamentFixture
+): void {
+  const round = getActiveSuperOverRound(matchState);
+  if (!round) {
+    throw new Error('No active Super Over round to start.');
+  }
+
+  const soInn1 = round.innings[0];
+  if (!soInn1.isCompleted && round.currentInningsIndex === 0) {
+    matchState.phase = 'LIVE';
+    ensureNextReadyState(matchState, season, fixture);
+    matchState.updatedAt = new Date().toISOString();
+    return;
+  }
+
+  if (soInn1.isCompleted && !round.innings[1]) {
+    const soInn2 = createSuperOverInningsScorecard(
+      matchState,
+      season,
+      fixture,
+      2,
+      round.secondBattingFranchise,
+      round.firstBattingFranchise,
+      soInn1.runs + 1
+    );
+    round.currentInningsIndex = 1;
+    round.innings[1] = soInn2;
+    matchState.phase = 'LIVE';
+
+    matchState.commentary.push(
+      buildComment(
+        matchState,
+        2,
+        '0.0',
+        'INFO',
+        `[SO #${round.roundNumber}] ${round.secondBattingFranchise} need ${soInn1.runs + 1} runs from 6 legal balls to win Super Over #${round.roundNumber}.`,
+        `0/0 (Target ${soInn1.runs + 1})`
+      )
+    );
+
+    ensureNextReadyState(matchState, season, fixture);
+    matchState.updatedAt = new Date().toISOString();
+    return;
+  }
+
+  matchState.phase = 'LIVE';
+  ensureNextReadyState(matchState, season, fixture);
+  matchState.updatedAt = new Date().toISOString();
+}
+
+function handleSuperOverInningsCompleted(
+  matchState: LiveMatchState,
+  season: SeasonSnapshot,
+  fixture: TournamentFixture,
+  round: SuperOverRound,
+  innings: InningsScorecard
+): void {
+  const scoreStr = `${innings.runs}/${innings.wickets}`;
+  const oversAfterText = formatOversFromBalls(innings.legalBalls);
+
+  if (innings.inningsNumber === 1) {
+    matchState.phase = 'SUPER_OVER_BREAK';
+    matchState.commentary.push(
+      buildComment(
+        matchState,
+        1,
+        oversAfterText,
+        'OVER_END',
+        `[SO #${round.roundNumber}] END OF 1ST SUPER OVER INNINGS: ${innings.battingFranchise} finish on ${scoreStr} (${oversAfterText} ov). ${innings.bowlingFranchise} need ${innings.runs + 1} to win.`,
+        scoreStr
+      )
+    );
+    return;
+  }
+
+  const soInn1 = round.innings[0];
+  const soInn2 = round.innings[1];
+  if (!soInn1 || !soInn2) return;
+
+  if (soInn2.runs > soInn1.runs) {
+    round.winner = soInn2.battingFranchise;
+    matchState.superOver!.winner = soInn2.battingFranchise;
+    matchState.superOver!.loser = soInn1.battingFranchise;
+    finalizeMatchWithSuperOverWinner(matchState, season, fixture);
+  } else if (soInn1.runs > soInn2.runs) {
+    round.winner = soInn1.battingFranchise;
+    matchState.superOver!.winner = soInn1.battingFranchise;
+    matchState.superOver!.loser = soInn2.battingFranchise;
+    finalizeMatchWithSuperOverWinner(matchState, season, fixture);
+  } else {
+    round.isTied = true;
+    beginSuperOverRound(matchState, season, fixture, round.roundNumber + 1);
+  }
+}
+
 export function startSecondInnings(
   matchState: LiveMatchState,
   season: SeasonSnapshot,
   fixture: TournamentFixture
 ): void {
+  if (matchState.phase === 'SUPER_OVER_BREAK' && isInActiveSuperOver(matchState)) {
+    resumeSuperOverBreak(matchState, season, fixture);
+    return;
+  }
+
   const inn1 = matchState.innings[0];
   if (!inn1.isCompleted) {
     throw new Error('First innings is not complete yet.');
@@ -1406,6 +1848,116 @@ export function startSecondInnings(
   matchState.updatedAt = new Date().toISOString();
 }
 
+function computePlayerOfTheMatch(
+  inn1: InningsScorecard,
+  inn2: InningsScorecard,
+  winner: FranchiseCode | null,
+  superOverRounds: SuperOverRound[]
+): { potmId?: string; potmName?: string } {
+  let potmId: string | undefined;
+  let potmName: string | undefined;
+  let bestImpact = -1;
+  const scores = new Map<string, { name: string; impact: number }>();
+
+  const addImpact = (playerId: string, name: string, delta: number) => {
+    const prev = scores.get(playerId);
+    const nextImpact = (prev?.impact ?? 0) + delta;
+    scores.set(playerId, { name, impact: nextImpact });
+    if (nextImpact > bestImpact) {
+      bestImpact = nextImpact;
+      potmId = playerId;
+      potmName = name;
+    }
+  };
+
+  const evaluateCard = (inn: InningsScorecard, wonTeam: FranchiseCode | null, scale: number) => {
+    const winMult = inn.battingFranchise === wonTeam ? 1.15 : 0.95;
+    for (const b of inn.battingCard) {
+      if (b.balls === 0 && !b.isOut) continue;
+      const srBonus = b.balls >= 10 ? ((b.runs / b.balls) * 100 - 125) * 0.12 : 0;
+      const impact = (b.runs * 1.15 + b.sixes * 2 + b.fours * 0.75 + srBonus) * winMult * scale;
+      addImpact(b.playerId, b.name, impact);
+    }
+    const bowlWinMult = inn.bowlingFranchise === wonTeam ? 1.15 : 0.95;
+    for (const bw of inn.bowlingCard) {
+      if (bw.legalBalls === 0) continue;
+      const econ = bw.runsConceded / (bw.legalBalls / 6);
+      const econBonus = bw.legalBalls >= 12 ? Math.max(-10, (8.5 - econ) * 4) : 0;
+      const impact = (bw.wickets * 24 + bw.maidens * 10 + bw.dots * 0.6 + econBonus) * bowlWinMult * scale;
+      addImpact(bw.playerId, bw.name, impact);
+    }
+  };
+
+  evaluateCard(inn1, winner, 1);
+  evaluateCard(inn2, winner, 1);
+  for (const round of superOverRounds) {
+    evaluateCard(round.innings[0], winner, 0.75);
+    if (round.innings[1]) {
+      evaluateCard(round.innings[1], winner, 0.75);
+    }
+  }
+
+  return { potmId, potmName };
+}
+
+function finalizeMatchWithSuperOverWinner(
+  matchState: LiveMatchState,
+  _season: SeasonSnapshot,
+  fixture: TournamentFixture
+): void {
+  const inn1 = matchState.innings[0];
+  const inn2 = matchState.innings[1];
+  const so = matchState.superOver;
+  if (!inn1 || !inn2 || !so || !so.winner || !so.loser) return;
+
+  const roundsCount = so.rounds.length;
+  const superOverSummaryText = so.rounds.map(formatSuperOverRoundSummary).join(' · ');
+  const regulationScoreText = `${fixture.homeFranchise} ${so.regulationHomeScoreText} vs ${fixture.awayFranchise} ${so.regulationAwayScoreText}`;
+  const roundLabel = roundsCount > 1 ? ` (SO #${roundsCount})` : '';
+  const marginText = `${so.winner} won via Super Over${roundLabel} (Match Tied ${inn1.runs}–${inn2.runs})`;
+
+  const { potmId, potmName } = computePlayerOfTheMatch(inn1, inn2, so.winner, so.rounds);
+
+  const summary: MatchResultSummary = {
+    winner: so.winner,
+    loser: so.loser,
+    isTie: false,
+    isNoResult: false,
+    superOverPlayed: true,
+    superOverCount: roundsCount,
+    regulationScoreText,
+    superOverSummaryText,
+    marginText,
+    homeScoreText: so.regulationHomeScoreText,
+    awayScoreText: so.regulationAwayScoreText,
+    playerOfTheMatchId: potmId,
+    playerOfTheMatchName: potmName
+  };
+
+  const now = new Date().toISOString();
+  matchState.result = summary;
+  matchState.phase = 'COMPLETED';
+  matchState.pendingDecision = null;
+  matchState.completedAt = now;
+  matchState.updatedAt = now;
+
+  const finalRound = so.rounds[so.rounds.length - 1];
+  const finalInn = finalRound?.innings[1] ?? finalRound?.innings[0] ?? inn2;
+
+  matchState.commentary.push(
+    buildComment(
+      matchState,
+      2,
+      formatOversFromBalls(finalInn.legalBalls),
+      'RESULT',
+      `SUPER OVER RESULT: ${marginText}. ${superOverSummaryText}.${potmName ? ` Player of the Match: ${potmName}.` : ''}`,
+      `${finalInn.runs}/${finalInn.wickets}`
+    )
+  );
+
+  syncFixtureResultFromLiveState(fixture, matchState);
+}
+
 function finalizeMatchOutcome(
   matchState: LiveMatchState,
   season: SeasonSnapshot,
@@ -1423,99 +1975,36 @@ function finalizeMatchOutcome(
   const homeScoreText = `${homeScoreInn.runs}/${homeScoreInn.wickets} (${formatOversFromBalls(homeScoreInn.legalBalls)})`;
   const awayScoreText = `${awayScoreInn.runs}/${awayScoreInn.wickets} (${formatOversFromBalls(awayScoreInn.legalBalls)})`;
 
-  let winner: FranchiseCode | null = null;
-  let loser: FranchiseCode | null = null;
-  let isTie = false;
-  let superOverPlayed = false;
-  let marginText = '';
+  // Regulation tie ALWAYS transitions into a real persisted ball-by-ball Super Over
+  if (inn1.runs === inn2.runs) {
+    beginSuperOverRound(matchState, season, fixture, 1);
+    return;
+  }
+
+  let winner: FranchiseCode;
+  let loser: FranchiseCode;
+  let marginText: string;
 
   if (inn2.runs > inn1.runs) {
     winner = inn2.battingFranchise;
     loser = inn1.battingFranchise;
     const wicketsRemaining = Math.max(1, 10 - inn2.wickets);
     marginText = `${winner} won by ${wicketsRemaining} ${wicketsRemaining === 1 ? 'wicket' : 'wickets'}`;
-  } else if (inn1.runs > inn2.runs) {
+  } else {
     winner = inn1.battingFranchise;
     loser = inn2.battingFranchise;
     const runsMargin = inn1.runs - inn2.runs;
     marginText = `${winner} won by ${runsMargin} ${runsMargin === 1 ? 'run' : 'runs'}`;
-  } else {
-    // Tied scores
-    const isPlayoff = fixture.matchType && fixture.matchType !== 'LEAGUE';
-    if (isPlayoff) {
-      // Decisive Super Over for Playoff fixtures so bracket advances cleanly
-      superOverPlayed = true;
-      const t1Strength = season.franchises[inn1.battingFranchise].analysis.balanceScore;
-      const t2Strength = season.franchises[inn2.battingFranchise].analysis.balanceScore;
-      const t1Score = 8 + Math.floor(nextRand(matchState) * 14 + t1Strength * 0.05);
-      let t2Score = 8 + Math.floor(nextRand(matchState) * 14 + t2Strength * 0.05);
-      if (t2Score === t1Score) {
-        t2Score += nextRand(matchState) >= 0.5 ? 1 : -1;
-      }
-      if (t2Score > t1Score) {
-        winner = inn2.battingFranchise;
-        loser = inn1.battingFranchise;
-      } else {
-        winner = inn1.battingFranchise;
-        loser = inn2.battingFranchise;
-      }
-      marginText = `${winner} won via Super Over (Match Tied ${inn1.runs}–${inn2.runs}; SO ${Math.max(t1Score, t2Score)} vs ${Math.min(t1Score, t2Score)})`;
-      matchState.commentary.push(
-        buildComment(
-          matchState,
-          2,
-          formatOversFromBalls(inn2.legalBalls),
-          'RESULT',
-          `PLAYOFF SUPER OVER THRILLER! Match tied at ${inn1.runs} apiece. ${winner} prevail in the Super Over (${t2Score}/${1} vs ${t1Score}/${1})!`,
-          `${inn2.runs}/${inn2.wickets}`
-        )
-      );
-    } else {
-      isTie = true;
-      marginText = `Match Tied (${inn1.runs}/${inn1.wickets} vs ${inn2.runs}/${inn2.wickets})`;
-    }
   }
 
-  // Player of the Match calculation
-  let potmId: string | undefined;
-  let potmName: string | undefined;
-  let bestImpact = -1;
-
-  const evaluateCard = (inn: InningsScorecard, wonTeam: FranchiseCode | null) => {
-    const winMult = inn.battingFranchise === wonTeam ? 1.15 : 0.95;
-    for (const b of inn.battingCard) {
-      if (b.balls === 0 && !b.isOut) continue;
-      const srBonus = b.balls >= 10 ? ((b.runs / b.balls) * 100 - 125) * 0.12 : 0;
-      const impact = (b.runs * 1.15 + b.sixes * 2 + b.fours * 0.75 + srBonus) * winMult;
-      if (impact > bestImpact) {
-        bestImpact = impact;
-        potmId = b.playerId;
-        potmName = b.name;
-      }
-    }
-    const bowlWinMult = inn.bowlingFranchise === wonTeam ? 1.15 : 0.95;
-    for (const bw of inn.bowlingCard) {
-      if (bw.legalBalls === 0) continue;
-      const econ = bw.runsConceded / (bw.legalBalls / 6);
-      const econBonus = bw.legalBalls >= 12 ? Math.max(-10, (8.5 - econ) * 4) : 0;
-      const impact = (bw.wickets * 24 + bw.maidens * 10 + bw.dots * 0.6 + econBonus) * bowlWinMult;
-      if (impact > bestImpact) {
-        bestImpact = impact;
-        potmId = bw.playerId;
-        potmName = bw.name;
-      }
-    }
-  };
-
-  evaluateCard(inn1, winner);
-  evaluateCard(inn2, winner);
+  const { potmId, potmName } = computePlayerOfTheMatch(inn1, inn2, winner, []);
 
   const summary: MatchResultSummary = {
     winner,
     loser,
-    isTie,
+    isTie: false,
     isNoResult: false,
-    superOverPlayed,
+    superOverPlayed: false,
     marginText,
     homeScoreText,
     awayScoreText,
@@ -1574,7 +2063,10 @@ export function resolveSingleDelivery(
     return matchState;
   }
 
-  const innings = matchState.innings[matchState.currentInningsIndex];
+  const activeRound = getActiveSuperOverRound(matchState);
+  const inSO = Boolean(activeRound);
+  const soTag = activeRound ? `[SO #${activeRound.roundNumber}] ` : '';
+  const innings = getActiveInnings(matchState);
   if (!innings || innings.isCompleted) return matchState;
   if (!innings.strikerId || !innings.nonStrikerId || !innings.currentBowlerId) {
     ensureNextReadyState(matchState, season, fixture);
@@ -1597,12 +2089,12 @@ export function resolveSingleDelivery(
   const bAttrs = getSafePlayerAttrs(bowlerPlayer);
   const isSpin = bowlerPlayer ? isSpinBowlerProfile(bowlerPlayer) : false;
 
-  const totalOvers = config.oversPerInnings;
+  const totalOvers = inSO ? 1 : config.oversPerInnings;
   const currentOverIdx = Math.floor(innings.legalBalls / 6) + 1;
   const ppEnd = Math.max(2, Math.ceil(totalOvers * 0.3));
   const deathStart = Math.max(ppEnd + 2, totalOvers - Math.max(2, Math.floor(totalOvers * 0.25)) + 1);
-  const isPP = currentOverIdx <= ppEnd;
-  const isDeath = currentOverIdx >= deathStart;
+  const isPP = inSO ? false : currentOverIdx <= ppEnd;
+  const isDeath = inSO ? true : currentOverIdx >= deathStart;
 
   const bowlSkill = isSpin ? bAttrs.spinBowling : bAttrs.paceBowling;
   const phaseBowlSkill = isDeath ? bowlSkill * 0.55 + bAttrs.deathBowling * 0.45 : bowlSkill;
@@ -1650,11 +2142,11 @@ export function resolveSingleDelivery(
     } else if (rrr >= 9.5) {
       aggressionMod += 0.14;
       riskMod += 0.14;
-    } else if (rrr <= 6.5 && wicketsRemainingPct(innings) > 0.5) {
+    } else if (rrr <= 6.5 && wicketsRemainingPct(innings, inSO ? 2 : 10) > 0.5) {
       aggressionMod -= 0.12;
       riskMod -= 0.18;
     }
-  } else if (innings.wickets >= 5 && !isDeath) {
+  } else if (!inSO && innings.wickets >= 5 && !isDeath) {
     aggressionMod -= 0.18;
     riskMod -= 0.12;
   }
@@ -1961,7 +2453,7 @@ export function resolveSingleDelivery(
         innings.inningsNumber,
         oversAfterText,
         'WICKET',
-        `OUT! ${bowlerCard.name} strikes — ${outCard.name} ${outCard.dismissalText} for ${outCard.runs} (${outCard.balls}b)! ${innings.battingFranchise} ${scoreStr}.`,
+        `${soTag}OUT! ${bowlerCard.name} strikes — ${outCard.name} ${outCard.dismissalText} for ${outCard.runs} (${outCard.balls}b)! ${innings.battingFranchise} ${scoreStr}.`,
         scoreStr
       )
     );
@@ -1972,7 +2464,7 @@ export function resolveSingleDelivery(
         innings.inningsNumber,
         oversAfterText,
         'SIX',
-        `MAXIMUM! ${strikerCard.name} launches ${bowlerCard.name} over the ropes for SIX!`,
+        `${soTag}MAXIMUM! ${strikerCard.name} launches ${bowlerCard.name} over the ropes for SIX!`,
         scoreStr
       )
     );
@@ -1983,7 +2475,7 @@ export function resolveSingleDelivery(
         innings.inningsNumber,
         oversAfterText,
         'FOUR',
-        `FOUR! ${strikerCard.name} finds the gap off ${bowlerCard.name} cleanly.`,
+        `${soTag}FOUR! ${strikerCard.name} finds the gap off ${bowlerCard.name} cleanly.`,
         scoreStr
       )
     );
@@ -1994,7 +2486,7 @@ export function resolveSingleDelivery(
         innings.inningsNumber,
         oversAfterText,
         'EXTRA',
-        `${extraKind === 'WIDE' ? 'Wide ball' : extraKind === 'NO_BALL' ? 'No-ball!' : extraKind === 'BYE' ? 'Byes' : 'Leg byes'} from ${bowlerCard.name} (+${totalBallRuns}).`,
+        `${soTag}${extraKind === 'WIDE' ? 'Wide ball' : extraKind === 'NO_BALL' ? 'No-ball!' : extraKind === 'BYE' ? 'Byes' : 'Leg byes'} from ${bowlerCard.name} (+${totalBallRuns}).`,
         scoreStr
       )
     );
@@ -2005,7 +2497,7 @@ export function resolveSingleDelivery(
         innings.inningsNumber,
         oversAfterText,
         'DOT',
-        `${bowlerCard.name} beats the bat — dot ball to ${strikerCard.name}.`,
+        `${soTag}${bowlerCard.name} beats the bat — dot ball to ${strikerCard.name}.`,
         scoreStr
       )
     );
@@ -2016,14 +2508,14 @@ export function resolveSingleDelivery(
         innings.inningsNumber,
         oversAfterText,
         'RUN',
-        `${strikerCard.name} tucks ${bowlerCard.name} away for ${batRuns === 1 ? 'a single' : `${batRuns} runs`}.`,
+        `${soTag}${strikerCard.name} tucks ${bowlerCard.name} away for ${batRuns === 1 ? 'a single' : `${batRuns} runs`}.`,
         scoreStr
       )
     );
   }
 
-  // Milestones
-  if (!isWicket && prevRuns < 50 && strikerCard.runs >= 50) {
+  // Milestones (regulation innings only)
+  if (!inSO && !isWicket && prevRuns < 50 && strikerCard.runs >= 50) {
     matchState.commentary.push(
       buildComment(
         matchState,
@@ -2034,7 +2526,7 @@ export function resolveSingleDelivery(
         scoreStr
       )
     );
-  } else if (!isWicket && prevRuns < 100 && strikerCard.runs >= 100) {
+  } else if (!inSO && !isWicket && prevRuns < 100 && strikerCard.runs >= 100) {
     matchState.commentary.push(
       buildComment(
         matchState,
@@ -2046,7 +2538,7 @@ export function resolveSingleDelivery(
       )
     );
   }
-  if (isWicket && prevBowlerWickets < 3 && bowlerCard.wickets >= 3 && bowlerCard.wickets < 5) {
+  if (!inSO && isWicket && prevBowlerWickets < 3 && bowlerCard.wickets >= 3 && bowlerCard.wickets < 5) {
     matchState.commentary.push(
       buildComment(
         matchState,
@@ -2057,7 +2549,7 @@ export function resolveSingleDelivery(
         scoreStr
       )
     );
-  } else if (isWicket && prevBowlerWickets < 5 && bowlerCard.wickets >= 5) {
+  } else if (!inSO && isWicket && prevBowlerWickets < 5 && bowlerCard.wickets >= 5) {
     matchState.commentary.push(
       buildComment(
         matchState,
@@ -2084,12 +2576,12 @@ export function resolveSingleDelivery(
     innings.nonStrikerId = tmp;
   }
 
-  // Check Innings Completion Conditions
+  // Check Innings Completion Conditions (Super Over: 2 wickets all out, 6 legal balls)
   const targetChased =
     innings.inningsNumber === 2 &&
     innings.target !== null &&
     innings.runs >= innings.target;
-  const allOut = innings.wickets >= 10;
+  const allOut = innings.wickets >= (inSO ? 2 : 10);
   const oversDone = legalBall && innings.legalBalls >= innings.maxBalls;
 
   if (targetChased || allOut || oversDone) {
@@ -2115,7 +2607,9 @@ export function resolveSingleDelivery(
     matchState.pendingDecision = null;
     matchState.updatedAt = new Date().toISOString();
 
-    if (innings.inningsNumber === 1) {
+    if (activeRound) {
+      handleSuperOverInningsCompleted(matchState, season, fixture, activeRound, innings);
+    } else if (innings.inningsNumber === 1) {
       matchState.phase = 'INNINGS_BREAK';
       matchState.commentary.push(
         buildComment(
@@ -2191,13 +2685,22 @@ export function applyManualNextBatterSelection(
     throw new Error('Selected batter is not eligible or already dismissed.');
   }
 
-  const innings = matchState.innings[matchState.currentInningsIndex]!;
+  const activeRound = getActiveSuperOverRound(matchState);
+  const innings = getActiveInnings(matchState)!;
   if (!innings.strikerId) innings.strikerId = batterId;
   else if (!innings.nonStrikerId) innings.nonStrikerId = batterId;
   else throw new Error('Crease already has two batters.');
 
+  if (activeRound) {
+    const side = getSuperOverInningsSide(activeRound);
+    if (!activeRound.nominatedBatters[side].includes(batterId)) {
+      activeRound.nominatedBatters[side].push(batterId);
+    }
+  }
+
   const batTeam = season.franchises[innings.battingFranchise];
   const pName = findPlayer(batTeam, batterId)?.name ?? batterId;
+  const soTag = activeRound ? `[SO #${activeRound.roundNumber}] ` : '';
 
   matchState.pendingDecision = null;
   matchState.commentary.push(
@@ -2206,7 +2709,7 @@ export function applyManualNextBatterSelection(
       innings.inningsNumber,
       formatOversFromBalls(innings.legalBalls),
       'INFO',
-      `TACTICAL CALL: ${pName} walks out to bat for ${innings.battingFranchise}.`,
+      `${soTag}TACTICAL CALL: ${pName} walks out to bat for ${innings.battingFranchise}.`,
       `${innings.runs}/${innings.wickets}`
     )
   );
@@ -2233,7 +2736,8 @@ export function applyManualBowlerSelection(
     throw new Error('Selected bowler is ineligible (quota reached or bowled previous over).');
   }
 
-  const innings = matchState.innings[matchState.currentInningsIndex]!;
+  const activeRound = getActiveSuperOverRound(matchState);
+  const innings = getActiveInnings(matchState)!;
   const bowlTeam = season.franchises[innings.bowlingFranchise];
   const bowlerPlayer = findPlayer(bowlTeam, bowlerId);
   if (!bowlerPlayer) {
@@ -2242,16 +2746,23 @@ export function applyManualBowlerSelection(
 
   ensureBowlerCardEntry(innings, bowlerPlayer);
   innings.currentBowlerId = bowlerId;
+  if (activeRound) {
+    const side = getSuperOverInningsSide(activeRound);
+    activeRound.designatedBowlers[side] = bowlerId;
+  }
   matchState.pendingDecision = null;
 
   const overNum = Math.floor(innings.legalBalls / 6) + 1;
+  const soTag = activeRound ? `[SO #${activeRound.roundNumber}] ` : '';
   matchState.commentary.push(
     buildComment(
       matchState,
       innings.inningsNumber,
       formatOversFromBalls(innings.legalBalls),
       'INFO',
-      `BOWLING CHANGE: Captain brings on ${bowlerPlayer.name} for Over ${overNum}.`,
+      activeRound
+        ? `${soTag}SUPER OVER BOWLER: Captain selects ${bowlerPlayer.name} for Super Over #${activeRound.roundNumber}.`
+        : `BOWLING CHANGE: Captain brings on ${bowlerPlayer.name} for Over ${overNum}.`,
       `${innings.runs}/${innings.wickets}`
     )
   );
@@ -2272,6 +2783,9 @@ export function openManualImpactWindow(
   }
   if (matchState.phase === 'COMPLETED') {
     throw new Error('Cannot activate Impact Player after the match is completed.');
+  }
+  if (isInActiveSuperOver(matchState) || matchState.phase === 'SUPER_OVER_BREAK') {
+    throw new Error('Impact Player substitutions are not permitted during a Super Over.');
   }
   if (
     matchState.controlMode !== 'MANUAL_SINGLE_TEAM' ||
@@ -2414,12 +2928,15 @@ export function advanceLiveMatch(
   const getPhase = (): LiveMatchPhase => matchState.phase;
   if (getPhase() === 'COMPLETED') return matchState;
 
-  if (getPhase() === 'INNINGS_BREAK') {
-    if (
+  const canAutoContinueBreak = () =>
+    Boolean(
       options?.autoContinueInningsBreak ||
-      matchState.controlMode === 'AI_SIMULATE_BOTH' ||
-      matchState.controlSettings.fullAutoMatch
-    ) {
+        matchState.controlMode === 'AI_SIMULATE_BOTH' ||
+        matchState.controlSettings.fullAutoMatch
+    );
+
+  if (getPhase() === 'INNINGS_BREAK' || getPhase() === 'SUPER_OVER_BREAK') {
+    if (canAutoContinueBreak()) {
       startSecondInnings(matchState, season, fixture);
       if (getPhase() !== 'LIVE') return matchState;
     } else {
@@ -2438,20 +2955,15 @@ export function advanceLiveMatch(
     return matchState;
   }
 
-  const innings = matchState.innings[matchState.currentInningsIndex]!;
+  const innings = getActiveInnings(matchState)!;
   const startLegalBalls = innings.legalBalls;
   const startOver = Math.floor(startLegalBalls / 6);
 
-  // Safety upper bound prevents infinite loops
-  for (let guard = 0; guard < 400; guard++) {
+  // Safety upper bound prevents infinite loops even across multiple tied Super Overs
+  for (let guard = 0; guard < 1200; guard++) {
     const phaseNow = getPhase();
-    if (phaseNow === 'INNINGS_BREAK') {
-      if (
-        mode === 'FAST' &&
-        (options?.autoContinueInningsBreak ||
-          matchState.controlMode === 'AI_SIMULATE_BOTH' ||
-          matchState.controlSettings.fullAutoMatch)
-      ) {
+    if (phaseNow === 'INNINGS_BREAK' || phaseNow === 'SUPER_OVER_BREAK') {
+      if (mode === 'FAST' && canAutoContinueBreak()) {
         startSecondInnings(matchState, season, fixture);
         if (getPhase() !== 'LIVE') break;
       } else {
@@ -2466,7 +2978,7 @@ export function advanceLiveMatch(
     resolveSingleDelivery(matchState, season, fixture);
 
     if (mode === 'OVER') {
-      const currInnings = matchState.innings[matchState.currentInningsIndex];
+      const currInnings = getActiveInnings(matchState);
       if (!currInnings || getPhase() !== 'LIVE') break;
       if (
         currInnings.legalBalls > startLegalBalls &&
@@ -2517,6 +3029,6 @@ export function simulateEntireMatchToCompletion(
   return matchState;
 }
 
-function wicketsRemainingPct(innings: InningsScorecard): number {
-  return Math.max(0, (10 - innings.wickets) / 10);
+function wicketsRemainingPct(innings: InningsScorecard, maxWickets = 10): number {
+  return Math.max(0, (maxWickets - innings.wickets) / maxWickets);
 }

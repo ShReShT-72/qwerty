@@ -17,7 +17,7 @@ interface SquadReadyViewProps {
   onStartTournament: () => void;
   onViewDetailedResults: () => void;
   resolvingCompliance: boolean;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   savingPortable?: boolean;
 }
 

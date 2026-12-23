@@ -3,6 +3,7 @@ import type {
   AuctionMode,
   AuctionPlayer,
   AuctionResultsReport,
+  AuctionSimulationMode,
   AuctionState,
   ControlSettings,
   FranchiseCode,
@@ -58,12 +59,13 @@ export class ApiError extends Error {
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
+    const headers: HeadersInit =
+      init?.body !== undefined
+        ? { 'Content-Type': 'application/json', ...(init?.headers ?? {}) }
+        : { ...(init?.headers ?? {}) };
     res = await fetch(url, {
       ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(init?.headers ?? {})
-      }
+      headers
     });
   } catch (err) {
     throw new ApiError(
@@ -106,10 +108,13 @@ export const api = {
     return requestJson<{ state: AuctionState }>(`/api/auctions/${encodeURIComponent(id)}`);
   },
 
-  deleteAuction(id: string): Promise<{ deleted: boolean }> {
-    return requestJson<{ deleted: boolean }>(`/api/auctions/${encodeURIComponent(id)}`, {
-      method: 'DELETE'
-    });
+  deleteAuction(id: string): Promise<{ deleted: boolean; alreadyDeleted?: boolean }> {
+    return requestJson<{ deleted: boolean; alreadyDeleted?: boolean }>(
+      `/api/auctions/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE'
+      }
+    );
   },
 
   exportAuction(id: string): Promise<{
@@ -205,10 +210,19 @@ export const api = {
     );
   },
 
-  accelerateAuction(id: string): Promise<{ state: AuctionState }> {
+  accelerateAuction(
+    id: string,
+    mode: AuctionSimulationMode = 'REST_OF_AUCTION',
+    idempotencyKey?: string
+  ): Promise<{ state: AuctionState }> {
     return requestJson<{ state: AuctionState }>(
       `/api/auctions/${encodeURIComponent(id)}/accelerate`,
-      { method: 'POST', body: JSON.stringify({}) }
+      {
+        method: 'POST',
+        body: JSON.stringify(
+          idempotencyKey ? { mode, idempotencyKey } : { mode }
+        )
+      }
     );
   },
 
@@ -555,10 +569,13 @@ export const api = {
     );
   },
 
-  deleteSeason(id: string): Promise<{ deleted: boolean }> {
-    return requestJson<{ deleted: boolean }>(`/api/seasons/${encodeURIComponent(id)}`, {
-      method: 'DELETE'
-    });
+  deleteSeason(id: string): Promise<{ deleted: boolean; alreadyDeleted?: boolean }> {
+    return requestJson<{ deleted: boolean; alreadyDeleted?: boolean }>(
+      `/api/seasons/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE'
+      }
+    );
   },
 
   exportPortableSave(payload: {

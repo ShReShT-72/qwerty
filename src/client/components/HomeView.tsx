@@ -27,7 +27,7 @@ interface HomeViewProps {
   onStartNew: () => void;
   onOpenNewGameModal?: () => void;
   onOpenRestoreModal?: () => void;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   canSaveGame?: boolean;
   savingPortable?: boolean;
   isDirtySinceLastSave?: boolean;
@@ -40,8 +40,8 @@ interface HomeViewProps {
   onOpenPlayerPool: () => void;
   onOpenVenues: () => void;
   onOpenSimulator: () => void;
-  onDeleteAuction: (id: string) => void;
-  onDeleteSeason: (id: string) => void;
+  onDeleteAuction: (id: string) => void | boolean | Promise<void | boolean>;
+  onDeleteSeason: (id: string) => void | boolean | Promise<void | boolean>;
   onResumeAuction: (id: string) => void;
   onOpenSeason: (id: string) => void;
   onCreateSeasonFromAuction: (auctionId: string) => void;
@@ -76,6 +76,34 @@ export function HomeView({
 }: HomeViewProps) {
   const [showRules, setShowRules] = useState(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const handleConfirmDelete = async (
+    delKey: string,
+    label: string,
+    action: () => void | boolean | Promise<void | boolean>
+  ) => {
+    if (deletingKey !== null) return;
+    setDeleteError(null);
+    setDeletingKey(delKey);
+    try {
+      const outcome = await action();
+      if (outcome === false) {
+        setDeleteError(`Unable to delete "${label}". The saved game was not removed.`);
+        return;
+      }
+      setConfirmDeleteKey(null);
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error
+          ? `Unable to delete "${label}" (${err.message}).`
+          : `Unable to delete "${label}".`
+      );
+    } finally {
+      setDeletingKey(null);
+    }
+  };
 
   const latestSeason = savedSeasons[0] ?? null;
   const latestAuction = savedAuctions[0] ?? null;
@@ -275,18 +303,21 @@ export function HomeView({
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setConfirmDeleteKey(null);
-                                  onDeleteSeason(s.id);
-                                }}
-                                className="rounded bg-red-500/20 border border-red-500/40 px-2 py-1 text-red-200 font-semibold cursor-pointer"
+                                disabled={deletingKey === delKey}
+                                onClick={() =>
+                                  void handleConfirmDelete(delKey, s.tournamentName, () =>
+                                    onDeleteSeason(s.id)
+                                  )
+                                }
+                                className="rounded bg-red-500/20 border border-red-500/40 px-2 py-1 text-red-200 font-semibold disabled:opacity-50 cursor-pointer"
                               >
-                                Confirm
+                                {deletingKey === delKey ? 'Deleting...' : 'Confirm'}
                               </button>
                               <button
                                 type="button"
+                                disabled={deletingKey === delKey}
                                 onClick={() => setConfirmDeleteKey(null)}
-                                className="text-slate-400 hover:text-white cursor-pointer px-1"
+                                className="text-slate-400 hover:text-white disabled:opacity-50 cursor-pointer px-1"
                               >
                                 Cancel
                               </button>
@@ -345,18 +376,21 @@ export function HomeView({
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setConfirmDeleteKey(null);
-                                  onDeleteAuction(a.id);
-                                }}
-                                className="rounded bg-red-500/20 border border-red-500/40 px-2 py-1 text-red-200 font-semibold cursor-pointer"
+                                disabled={deletingKey === delKey}
+                                onClick={() =>
+                                  void handleConfirmDelete(delKey, a.auctionName, () =>
+                                    onDeleteAuction(a.id)
+                                  )
+                                }
+                                className="rounded bg-red-500/20 border border-red-500/40 px-2 py-1 text-red-200 font-semibold disabled:opacity-50 cursor-pointer"
                               >
-                                Confirm
+                                {deletingKey === delKey ? 'Deleting...' : 'Confirm'}
                               </button>
                               <button
                                 type="button"
+                                disabled={deletingKey === delKey}
                                 onClick={() => setConfirmDeleteKey(null)}
-                                className="text-slate-400 hover:text-white cursor-pointer px-1"
+                                className="text-slate-400 hover:text-white disabled:opacity-50 cursor-pointer px-1"
                               >
                                 Cancel
                               </button>
@@ -376,6 +410,11 @@ export function HomeView({
                     );
                   })}
                 </div>
+                {deleteError && (
+                  <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                    {deleteError}
+                  </p>
+                )}
               </div>
             )}
           </div>

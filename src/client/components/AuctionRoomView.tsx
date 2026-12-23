@@ -2,16 +2,18 @@ import {
   ArrowRight,
   FastForward,
   Info,
+  Loader2,
   Pause,
   Play,
   Save,
   SkipForward,
   Users,
   Volume2,
-  VolumeX
+  VolumeX,
+  X
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AuctionState, FranchiseCode } from '../../shared/types.ts';
+import type { AuctionSimulationMode, AuctionState, FranchiseCode } from '../../shared/types.ts';
 import { FRANCHISES, FRANCHISE_BY_CODE } from '../../data/franchises.ts';
 import { VENUE_BY_ID } from '../../data/venues.ts';
 import {
@@ -36,7 +38,7 @@ interface AuctionRoomViewProps {
   onViewResults: () => void;
   onContinueToSquadReview?: () => void;
   onDeleteAuction: () => void;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   savingPortable?: boolean;
 }
 
@@ -61,10 +63,14 @@ export function AuctionRoomView({
   const [showPlayerModal, setShowPlayerModal] = useState(false);
   const [showPlayerPoolModal, setShowPlayerPoolModal] = useState(false);
   const [squadModalTeam, setSquadModalTeam] = useState<FranchiseCode | null>(null);
+  const [showSimModal, setShowSimModal] = useState(false);
+  const [simulatingMode, setSimulatingMode] = useState<AuctionSimulationMode | null>(null);
+  const [simModalError, setSimModalError] = useState<string | null>(null);
 
   const stateRef = useRef(auctionState);
   stateRef.current = auctionState;
   const continueInFlightRef = useRef(false);
+  const simInFlightRef = useRef(false);
 
   const applyAuthoritativeState = useCallback(
     (next: AuctionState) => {
@@ -140,7 +146,7 @@ export function AuctionRoomView({
 
     const timer = window.setInterval(async () => {
       const current = stateRef.current;
-      if (cancelled || inFlight) return;
+      if (cancelled || inFlight || simInFlightRef.current) return;
       if (
         current.phase === 'PAUSED' ||
         current.phase === 'SET_TRANSITION' ||
@@ -155,7 +161,7 @@ export function AuctionRoomView({
           return;
         }
         const res = await api.tickAuction(current.id);
-        if (!cancelled) {
+        if (!cancelled && !simInFlightRef.current) {
           applyAuthoritativeState(res.state);
         }
       } catch {
@@ -185,9 +191,10 @@ export function AuctionRoomView({
     let cancelled = false;
     const delay = auctionState.config.speed === 'FAST' ? 1200 : 2100;
     const timeout = window.setTimeout(async () => {
+      if (simInFlightRef.current) return;
       try {
         const res = await api.nextLot(auctionState.id);
-        if (!cancelled) {
+        if (!cancelled && !simInFlightRef.current) {
           applyAuthoritativeState(res.state);
         }
       } catch {
@@ -349,20 +356,189 @@ export function AuctionRoomView({
     }
   };
 
-  const handleAccelerate = async () => {
-    if (busy) return;
+  const openSimConfirmation = () => {
+    if (busy || simInFlightRef.current || simulatingMode !== null) return;
+    setSimModalError(null);
+    setShowSimModal(true);
+  };
+
+  const closeSimConfirmation = useCallback(() => {
+    if (simInFlightRef.current || simulatingMode !== null) return;
+    setShowSimModal(false);
+    setSimModalError(null);
+  }, [simulatingMode]);
+
+  useEffect(() => {
+    if (!showSimModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeSimConfirmation();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showSimModal, closeSimConfirmation]);
+
+  const handleRunSimulation = async (mode: AuctionSimulationMode) => {
+    if (busy || simInFlightRef.current || simulatingMode !== null) return;
+    simInFlightRef.current = true;
+    setSimulatingMode(mode);
+    setSimModalError(null);
+    setErrorMsg(null);
     setBusy(true);
     try {
-      const res = await api.accelerateAuction(auctionState.id);
+      const requestKey = `${auctionState.id}-${auctionState.stateVersion ?? 0}-${mode}-${Date.now()}`;
+      const res = await api.accelerateAuction(auctionState.id, mode, requestKey);
       applyAuthoritativeState(res.state);
-      if (onContinueToSquadReview) {
-        onContinueToSquadReview();
-      } else {
-        onViewResults();
+      setShowSimModal(false);
+      if (mode === 'REST_OF_AUCTION' && res.state.phase === 'COMPLETED') {
+        if (onContinueToSquadReview) {
+          onContinueToSquadReview();
+        } else {
+          onViewResults();
+        }
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Auction simulation failed.';
+      setSimModalError(msg);
+      setErrorMsg(msg);
     } finally {
+      simInFlightRef.current = false;
+      setSimulatingMode(null);
       setBusy(false);
     }
+  };
+
+  const activeSetLabelForSim =
+    auctionState.phase === 'SET_TRANSITION' && auctionState.setTransition?.nextSetName
+      ? auctionState.setTransition.nextSetName
+      : player?.eligibility.auctionSet ?? 'Current Set';
+
+  const renderSimConfirmationModal = () => {
+    if (!showSimModal) return null;
+    const isSimulating = simulatingMode !== null;
+    const isAtTransition =
+      auctionState.phase === 'SET_TRANSITION' && Boolean(auctionState.setTransition?.nextSetName);
+
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-sm overflow-y-auto"
+        onClick={closeSimConfirmation}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sim-modal-title"
+          data-testid="sim-confirmation-modal"
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-white/15 bg-[#0B111E] shadow-2xl"
+        >
+          <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] px-4 py-4 sm:px-6">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                AI Auction Simulation
+              </p>
+              <h2
+                id="sim-modal-title"
+                className="mt-0.5 font-display text-xl sm:text-2xl font-extrabold text-white"
+              >
+                Choose Simulation Scope
+              </h2>
+            </div>
+            <button
+              type="button"
+              disabled={isSimulating}
+              onClick={closeSimConfirmation}
+              aria-label="Close simulation options"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white disabled:opacity-40 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="p-4 sm:p-6 space-y-3">
+            {simModalError && (
+              <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
+                {simModalError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              data-testid="sim-current-set-option"
+              disabled={isSimulating || busy}
+              onClick={() => void handleRunSimulation('CURRENT_SET')}
+              className="w-full rounded-xl border border-amber-400/35 bg-[#101829] p-4 text-left hover:border-amber-400/70 hover:bg-amber-500/10 disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm sm:text-base font-bold text-white">
+                  {simulatingMode === 'CURRENT_SET'
+                    ? 'Simulating This Set...'
+                    : 'Simulate This Set Alone'}
+                </span>
+                {simulatingMode === 'CURRENT_SET' ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
+                ) : (
+                  <SkipForward className="h-4 w-4 text-amber-400 shrink-0" />
+                )}
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                {isAtTransition
+                  ? `Automatically simulates only the upcoming set (${activeSetLabelForSim}) using the other 9 AI franchises (${userInfo.code} excluded), then stops at the next set-transition screen so you can review and continue manually.`
+                  : `Automatically completes only the remaining players in ${activeSetLabelForSim} using the other 9 AI franchises (${userInfo.code} excluded), then stops at the set-transition screen before the next set begins.`}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              data-testid="sim-rest-auction-option"
+              disabled={isSimulating || busy}
+              onClick={() => void handleRunSimulation('REST_OF_AUCTION')}
+              className="w-full rounded-xl border border-white/15 bg-[#101829] p-4 text-left hover:border-amber-400/60 hover:bg-white/[0.06] disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm sm:text-base font-bold text-white">
+                  {simulatingMode === 'REST_OF_AUCTION'
+                    ? 'Simulating Rest of Auction...'
+                    : 'Simulate Rest of the Auction'}
+                </span>
+                {simulatingMode === 'REST_OF_AUCTION' ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-amber-400 shrink-0" />
+                ) : (
+                  <FastForward className="h-4 w-4 text-amber-400 shrink-0" />
+                )}
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                Automatically simulates the current set and every remaining auction set until all players are processed and the Mega Auction is fully completed, respecting all purses, squad caps, and overseas limits.
+              </p>
+            </button>
+
+            {isSimulating && (
+              <div className="flex items-center gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-amber-400" />
+                <span>
+                  {simulatingMode === 'CURRENT_SET'
+                    ? `Running AI simulation for the current set (${userInfo.code} excluded). Please wait...`
+                    : 'Simulating all remaining auction sets and finalizing squads. Please wait...'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end border-t border-white/[0.08] bg-[#070B14] px-4 py-3 sm:px-6 rounded-b-2xl">
+            <button
+              type="button"
+              data-testid="sim-cancel-btn"
+              disabled={isSimulating}
+              onClick={closeSimConfirmation}
+              className="min-h-[40px] rounded-lg border border-white/15 bg-[#101829] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   const toggleSound = () => {
@@ -442,13 +618,18 @@ export function AuctionRoomView({
             {!tr.isFinalSet && (
               <button
                 type="button"
-                disabled={busy}
-                onClick={handleAccelerate}
-                title="Auto-complete remaining sets with AI"
+                data-testid="sim-rest-btn"
+                disabled={busy || simulatingMode !== null}
+                onClick={openSimConfirmation}
+                title="Open simulation options for this set or the rest of the auction"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <FastForward className="h-3.5 w-3.5" />
-                <span>Sim Rest</span>
+                {simulatingMode ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FastForward className="h-3.5 w-3.5" />
+                )}
+                <span>{simulatingMode ? 'Simulating...' : 'Sim Rest'}</span>
               </button>
             )}
           </div>
@@ -731,6 +912,7 @@ export function AuctionRoomView({
             />
           </div>
         )}
+        {renderSimConfirmationModal()}
       </div>
     );
   }
@@ -872,13 +1054,18 @@ export function AuctionRoomView({
 
           <button
             type="button"
-            disabled={busy}
-            onClick={handleAccelerate}
-            title="Auto-complete remaining lots with AI"
+            data-testid="sim-rest-btn"
+            disabled={busy || simulatingMode !== null}
+            onClick={openSimConfirmation}
+            title="Open simulation options for this set or the rest of the auction"
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <FastForward className="h-3.5 w-3.5" />
-            <span>Sim Rest</span>
+            {simulatingMode ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <FastForward className="h-3.5 w-3.5" />
+            )}
+            <span>{simulatingMode ? 'Simulating...' : 'Sim Rest'}</span>
           </button>
 
           <button
@@ -1538,6 +1725,7 @@ export function AuctionRoomView({
           />
         </div>
       )}
+      {renderSimConfirmationModal()}
     </div>
   );
 }

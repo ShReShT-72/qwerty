@@ -26,8 +26,11 @@ import {
 } from './rules.ts';
 import {
   analyzeSquad,
+  getSpinStyleCategory,
+  getSquadAdvancedComposition,
   getSquadCompositionRequirements,
-  getSquadRoleCounts
+  getSquadRoleCounts,
+  isGenuineSpinOption
 } from './squadOptimizer.ts';
 import {
   computeFairMarketValueLakhs,
@@ -774,8 +777,13 @@ export function finalizeCurrentLot(state: AuctionState): AuctionState {
   const player = state.currentPlayer;
   if (!player) return state;
 
-  // Idempotency guard: ensure player cannot be sold twice
-  if (state.phase === 'SOLD' || state.phase === 'UNSOLD') {
+  // Idempotency guard: ensure player cannot be sold or marked unsold twice
+  if (
+    state.phase === 'SOLD' ||
+    state.phase === 'UNSOLD' ||
+    state.soldPlayers.some((s) => s.player.id === player.id) ||
+    state.unsoldPlayerIds.includes(player.id)
+  ) {
     return state;
   }
 
@@ -1257,17 +1265,135 @@ export function resolveLotInstantAI(state: AuctionState): AuctionState {
   return state;
 }
 
+export function accelerateCurrentSetWithAI(
+  state: AuctionState,
+  includeHumanAI: boolean = false
+): AuctionState {
+  if (state.phase === 'COMPLETED') {
+    return state;
+  }
+
+  const userCode = state.config.userFranchise;
+  const userFranchise = state.franchises[userCode];
+  const originalIsHuman = userFranchise.isHuman;
+  const originalWithdrawn = userFranchise.withdrawnCurrentLot;
+  const originalPassed = userFranchise.passedCurrentLot;
+  const excludeHuman = !includeHumanAI;
+
+  if (state.phase === 'PAUSED') {
+    state.phase = state.phaseBeforePause ?? 'BIDDING';
+    state.phaseBeforePause = null;
+  }
+
+  if (state.phase === 'SET_TRANSITION') {
+    if (
+      !state.setTransition ||
+      state.setTransition.isFinalSet ||
+      state.setTransition.nextPlayerIndex === null
+    ) {
+      return state;
+    }
+    confirmSetTransition(state);
+  }
+
+  const initialPlayerIndex = state.currentPlayerIndex;
+
+  if (includeHumanAI) {
+    userFranchise.isHuman = false;
+  } else {
+    const isUnfinalizedLot =
+      state.phase === 'INTRO' ||
+      state.phase === 'BIDDING' ||
+      state.phase === 'GOING_ONCE' ||
+      state.phase === 'GOING_TWICE';
+    userFranchise.isHuman = true;
+    userFranchise.withdrawnCurrentLot = true;
+    userFranchise.passedCurrentLot = true;
+    state.aiEvaluationsForLot[userCode] = null;
+    if (isUnfinalizedLot && state.currentPlayer && state.highestBidder === userCode) {
+      state.highestBidder = null;
+      state.hasActiveBid = false;
+      state.currentBidLakhs = state.currentPlayer.eligibility.basePriceLakhs;
+    }
+  }
+
+  const activeSetName = state.currentPlayer?.eligibility.auctionSet ?? null;
+  let safetyCounter = 0;
+
+  try {
+    while (
+      getLivePhase(state) !== 'COMPLETED' &&
+      getLivePhase(state) !== 'SET_TRANSITION' &&
+      safetyCounter < 500
+    ) {
+      safetyCounter++;
+      if (excludeHuman) {
+        userFranchise.isHuman = true;
+        userFranchise.withdrawnCurrentLot = true;
+        userFranchise.passedCurrentLot = true;
+        state.aiEvaluationsForLot[userCode] = null;
+      }
+      const currentPhase = getLivePhase(state);
+      if (currentPhase !== 'SOLD' && currentPhase !== 'UNSOLD') {
+        resolveLotInstantAI(state);
+      }
+      const postLotPhase = getLivePhase(state);
+      if (postLotPhase === 'SOLD' || postLotPhase === 'UNSOLD') {
+        advanceToNextLot(state);
+      } else {
+        break;
+      }
+
+      if (
+        getLivePhase(state) !== 'SET_TRANSITION' &&
+        getLivePhase(state) !== 'COMPLETED' &&
+        activeSetName &&
+        state.currentPlayer?.eligibility.auctionSet !== activeSetName
+      ) {
+        break;
+      }
+    }
+  } finally {
+    userFranchise.isHuman = originalIsHuman;
+    if (
+      state.phase === 'SET_TRANSITION' ||
+      state.phase === 'COMPLETED' ||
+      state.currentPlayerIndex !== initialPlayerIndex
+    ) {
+      userFranchise.withdrawnCurrentLot = false;
+      userFranchise.passedCurrentLot = false;
+    } else {
+      userFranchise.withdrawnCurrentLot = originalWithdrawn;
+      userFranchise.passedCurrentLot = originalPassed;
+    }
+  }
+
+  touchAuctionState(state);
+  return state;
+}
+
 export function accelerateAuctionWithAI(
   state: AuctionState,
   includeHumanAI: boolean = true
 ): AuctionState {
-  const userCode = state.config.userFranchise;
-  const originalIsHuman = state.franchises[userCode].isHuman;
-  if (includeHumanAI) {
-    state.franchises[userCode].isHuman = false;
+  if (state.phase === 'COMPLETED') {
+    return state;
   }
 
-  while (getLivePhase(state) !== 'COMPLETED') {
+  if (state.phase === 'PAUSED') {
+    state.phase = state.phaseBeforePause ?? 'BIDDING';
+    state.phaseBeforePause = null;
+  }
+
+  const userCode = state.config.userFranchise;
+  const userFranchise = state.franchises[userCode];
+  const originalIsHuman = userFranchise.isHuman;
+  if (includeHumanAI) {
+    userFranchise.isHuman = false;
+  }
+
+  try {
+    while (getLivePhase(state) !== 'COMPLETED') {
     const phase = getLivePhase(state);
     if (phase === 'SET_TRANSITION') {
       confirmSetTransition(state);
@@ -1392,7 +1518,18 @@ export function accelerateAuctionWithAI(
       if (!fillsGap && f.squad.length >= state.config.minSquadSize && !(p.isOverseas && osGap > 0)) {
         return -500;
       }
-      return gapScore + slotsToMin * 6;
+      let spinDiversityAdj = 0;
+      if (!f.isHuman && isGenuineSpinOption(p)) {
+        const pStyle = getSpinStyleCategory(p);
+        if (pStyle) {
+          const fAdv = getSquadAdvancedComposition(f.squad);
+          const sameCount = fAdv.spinStyleCounts[pStyle];
+          if (sameCount === 0 && fAdv.genuineSpinCount > 0) spinDiversityAdj = 12;
+          else if (sameCount === 1) spinDiversityAdj = -4;
+          else if (sameCount >= 2) spinDiversityAdj = -16 * (sameCount - 1);
+        }
+      }
+      return gapScore + slotsToMin * 6 + spinDiversityAdj;
     };
 
     const nextRemaining: string[] = [];
@@ -1547,7 +1684,10 @@ export function accelerateAuctionWithAI(
     state.unsoldPlayerIds = stillRemaining;
   }
 
-  state.franchises[userCode].isHuman = originalIsHuman;
+  } finally {
+    userFranchise.isHuman = originalIsHuman;
+  }
+
   state.phase = 'COMPLETED';
   state.currentPlayer = null;
   touchAuctionState(state);

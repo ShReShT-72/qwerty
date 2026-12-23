@@ -630,5 +630,12 @@ export const PLAYER_CAREER_ENRICHMENT: Record<string, PlayerCareerEnrichmentReco
     "iplFranchiseHistory": [],
     "iplFranchiseStints": [],
     "profileAuditStatus": "VERIFIED"
+  },
+  "p_ben_stokes": {
+    "dateOfBirth": "1991-06-04",
+    "formatStats": null,
+    "iplFranchiseHistory": ["RR", "CSK"],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
   }
 };

@@ -59,7 +59,7 @@ async function resolveCurrentLotQuick(state: AuctionState): Promise<void> {
 async function testAll46SetTransitionsEngineAndPartialSets(tempDir: string): Promise<void> {
   const totalPlayers = PLAYER_PROFILES.length;
   const totalSets = SET_ORDER.length;
-  assert.strictEqual(totalPlayers, 524, 'Authoritative catalog must have 524 players');
+  assert.strictEqual(totalPlayers, 525, 'Authoritative catalog must have 525 players');
   assert.strictEqual(totalSets, 47, 'Authoritative catalog must have 47 sets');
   assert.ok(
     !PLAYER_PROFILES.some((p) => p.name.toLowerCase().includes('mitchell marsh')),

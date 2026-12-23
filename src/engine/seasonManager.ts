@@ -171,6 +171,21 @@ export function evaluateSeasonCompliance(
 
     const bowlingOptions =
       team.analysis.paceBowlers + team.analysis.spinBowlers + team.analysis.allRounders;
+    if (team.isHuman) {
+      // Human-controlled franchises are exempt from minimum squad role-mix quotas
+      // (batters, all-rounders, specialist/pace/spin counts). Only enforce the bare
+      // 5-bowling-option minimum required to complete a 20-over innings.
+      if (bowlingOptions < 5) {
+        issues.push({
+          franchiseCode: f.code,
+          severity: 'ERROR',
+          code: 'LOW_BOWLERS',
+          message: `${f.code} has only ${bowlingOptions} bowling option(s) (minimum 5 required).`
+        });
+      }
+      continue;
+    }
+
     if (
       bowlingOptions < 5 ||
       counts.specialistBowlers < reqs.minSpecialistBowlers ||
@@ -270,7 +285,7 @@ export function buildSeasonSnapshotFromAuction(
       primaryColor: info.primaryColor,
       secondaryColor: info.secondaryColor,
       titles: info.titles,
-      isHuman: info.code === auctionState.config.userFranchise,
+      isHuman: Boolean(fState.isHuman),
       strategy: FRANCHISE_BY_CODE[info.code].strategy,
       initialPurseLakhs: fState.initialPurseLakhs,
       purseRemainingLakhs: fState.purseRemainingLakhs,
@@ -323,6 +338,12 @@ export function ensureSeasonSchedule(
     return { season, reused: true };
   }
 
+  season.complianceIssues = evaluateSeasonCompliance(
+    season.franchises,
+    season.auctionConfig.minSquadSize,
+    season.auctionConfig.maxOverseas,
+    season.auctionConfig.maxSquadSize
+  );
   const blocking = season.complianceIssues.filter((i) => i.severity === 'ERROR');
   if (blocking.length > 0) {
     throw new Error('Resolve all squad compliance errors before generating tournament fixtures.');
@@ -341,6 +362,11 @@ export function ensureSeasonSchedule(
   season.scheduleGeneratedAt = now;
   season.status = 'TOURNAMENT_ACTIVE';
   season.tournamentStage = 'LEAGUE_STAGE';
+  if (forceReset) {
+    season.champion = null;
+    season.runnerUp = null;
+    recalculateAllSeasonStatsFromCompletedFixtures(season);
+  }
   season.updatedAt = now;
 
   return { season, reused: false };
@@ -496,11 +522,12 @@ export function autoResolveSeasonCompliance(
     ) {
       const counts = getSquadRoleCounts(team.squad);
       const belowMinSquad = team.squad.length < season.auctionConfig.minSquadSize;
-      const needPace = counts.purePaceBowlers < reqs.minPaceBowlers;
-      const needSpin = counts.pureSpinBowlers < reqs.minSpinBowlers;
-      const needBowlers = counts.specialistBowlers < reqs.minSpecialistBowlers;
-      const needAllRounders = counts.allRounders < reqs.minAllRounders;
-      const needBatters = counts.batters < reqs.minBatters;
+      const enforceRoleMix = !team.isHuman;
+      const needPace = enforceRoleMix && counts.purePaceBowlers < reqs.minPaceBowlers;
+      const needSpin = enforceRoleMix && counts.pureSpinBowlers < reqs.minSpinBowlers;
+      const needBowlers = enforceRoleMix && counts.specialistBowlers < reqs.minSpecialistBowlers;
+      const needAllRounders = enforceRoleMix && counts.allRounders < reqs.minAllRounders;
+      const needBatters = enforceRoleMix && counts.batters < reqs.minBatters;
       const hasRoleGap = needPace || needSpin || needBowlers || needAllRounders || needBatters;
 
       if (!belowMinSquad && !hasRoleGap) break;
@@ -676,7 +703,8 @@ export function configureMatchControlForSeason(
       venue,
       season.tournamentConfig,
       season.auctionSeed + fixture.matchNumber,
-      true
+      true,
+      { enforceAIComposition: true }
     );
     homeAI.isHuman = false;
     const awayAI = selectAIPlayingXI(
@@ -685,7 +713,8 @@ export function configureMatchControlForSeason(
       venue,
       season.tournamentConfig,
       season.auctionSeed + fixture.matchNumber,
-      true
+      true,
+      { enforceAIComposition: true }
     );
     awayAI.isHuman = false;
 
@@ -739,7 +768,8 @@ export function configureMatchControlForSeason(
         venue,
         season.tournamentConfig,
         season.auctionSeed + fixture.matchNumber,
-        true
+        true,
+        { enforceAIComposition: true }
       );
       aiSel.isHuman = false;
       return aiSel;
@@ -756,7 +786,8 @@ export function configureMatchControlForSeason(
         venue,
         season.tournamentConfig,
         season.auctionSeed + fixture.matchNumber,
-        false
+        false,
+        { enforceAIComposition: false }
       );
       suggested.isHuman = true;
       return suggested;
@@ -877,7 +908,8 @@ export function updateMatchSelectionForSeason(
       venue,
       season.tournamentConfig,
       season.auctionSeed + fixture.matchNumber,
-      false
+      false,
+      { enforceAIComposition: !isSideHuman }
     );
     nextSelection.isHuman = isSideHuman;
   } else {
@@ -965,7 +997,8 @@ export function updateMatchSelectionForSeason(
         venue,
         season.tournamentConfig,
         season.auctionSeed + fixture.matchNumber,
-        true
+        true,
+        { enforceAIComposition: true }
       );
       rebuiltOpp.isHuman = false;
       if (side === 'home') prep.awaySelection = rebuiltOpp;

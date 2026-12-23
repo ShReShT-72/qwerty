@@ -35,7 +35,7 @@ interface MatchReadyViewProps {
   onEditPlayingXI: (franchiseCode?: FranchiseCode) => Promise<void>;
   onBackToFixtures: () => void;
   onBackToDashboard: () => void;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   savingPortable?: boolean;
 }
 

@@ -12,6 +12,7 @@ import { FRANCHISES } from '../../data/franchises.ts';
 import { formatLakhs } from '../../engine/rules.ts';
 import { FranchiseEmblem } from './FranchiseEmblem.tsx';
 import { SaveGameButton } from './PortableSaveModals.tsx';
+import { executeBackupDownloadGuard } from '../dataSafety.ts';
 
 interface TournamentSetupViewProps {
   season: SeasonSnapshot | null;
@@ -24,7 +25,7 @@ interface TournamentSetupViewProps {
   onBackToSquadReview: () => void;
   onStartNewAuction: () => void;
   busy: boolean;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   savingPortable?: boolean;
 }
 
@@ -48,12 +49,30 @@ export function TournamentSetupView({
   const [inspectTeam, setInspectTeam] = useState<FranchiseCode | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [resetBackupDone, setResetBackupDone] = useState(false);
+  const [resetBackupBusy, setResetBackupBusy] = useState(false);
+  const [resetBackupError, setResetBackupError] = useState<string | null>(null);
 
   useEffect(() => {
     setDraft(season ? { ...season.tournamentConfig } : null);
     setSavedNotice(null);
     setConfirmReset(false);
+    setResetBackupDone(false);
+    setResetBackupError(null);
   }, [season?.id, season?.updatedAt]);
+
+  const handleDownloadBackupBeforeReset = async () => {
+    if (!onSaveGame || resetBackupBusy || resetBackupDone) return;
+    setResetBackupBusy(true);
+    setResetBackupError(null);
+    const guard = await executeBackupDownloadGuard(onSaveGame);
+    setResetBackupBusy(false);
+    if (guard.ok) {
+      setResetBackupDone(true);
+    } else {
+      setResetBackupError(guard.error ?? 'Backup download failed.');
+    }
+  };
 
   const activeConfig = draft ?? season?.tournamentConfig ?? null;
 
@@ -439,27 +458,57 @@ export function TournamentSetupView({
                   Your {season.fixtures.length}-match schedule is locked and persisted. Saving settings preserves existing fixtures and match results.
                 </p>
                 {confirmReset ? (
-                  <div className="inline-flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void onGenerateSchedule(activeConfig, true)}
-                      className="rounded-lg border border-red-500/40 bg-red-500/20 px-3.5 py-2 font-bold text-red-200 hover:bg-red-500/30 cursor-pointer"
-                    >
-                      Confirm Schedule Reset
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmReset(false)}
-                      className="px-2 py-2 text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      Cancel
-                    </button>
+                  <div className="flex flex-col items-end gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {onSaveGame && !resetBackupDone && (
+                        <button
+                          type="button"
+                          disabled={resetBackupBusy || busy}
+                          onClick={() => void handleDownloadBackupBeforeReset()}
+                          className="rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-3 py-2 font-bold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
+                        >
+                          {resetBackupBusy ? 'Downloading Backup...' : 'Download Backup First'}
+                        </button>
+                      )}
+                      {onSaveGame && resetBackupDone && (
+                        <span className="text-[11px] font-semibold text-emerald-300">
+                          Backup downloaded
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy || resetBackupBusy || (Boolean(onSaveGame) && !resetBackupDone)}
+                        onClick={() => void onGenerateSchedule(activeConfig, true)}
+                        className="rounded-lg border border-red-500/40 bg-red-500/20 px-3.5 py-2 font-bold text-red-200 hover:bg-red-500/30 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        Confirm Schedule Reset
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmReset(false);
+                          setResetBackupDone(false);
+                          setResetBackupError(null);
+                        }}
+                        className="px-2 py-2 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    {resetBackupError && (
+                      <p className="text-[11px] font-medium text-red-300 max-w-sm text-right">
+                        {resetBackupError}
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setConfirmReset(true)}
+                    onClick={() => {
+                      setConfirmReset(true);
+                      setResetBackupDone(false);
+                      setResetBackupError(null);
+                    }}
                     className="rounded-lg border border-white/15 bg-[#050811] px-3.5 py-2 font-semibold text-amber-300 hover:bg-white/5 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Reset & Regenerate Schedule

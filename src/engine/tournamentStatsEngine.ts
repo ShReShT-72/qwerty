@@ -327,9 +327,9 @@ export function applyCompletedMatchToSeasonStats(
       st.maidens += bw.maidens;
 
       if (
+        st.inningsBowled === 1 ||
         bw.wickets > st.bestBowlingWickets ||
-        (bw.wickets === st.bestBowlingWickets &&
-          (st.bestBowlingRuns === 0 || bw.runsConceded < st.bestBowlingRuns))
+        (bw.wickets === st.bestBowlingWickets && bw.runsConceded < st.bestBowlingRuns)
       ) {
         st.bestBowlingWickets = bw.wickets;
         st.bestBowlingRuns = bw.runsConceded;

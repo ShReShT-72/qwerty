@@ -14,6 +14,23 @@ import type {
   TournamentSetupConfig,
   VenueProfile
 } from '../shared/types.ts';
+import {
+  AI_XI_REQUIREMENTS,
+  classifyBowlingOption,
+  evaluatePlayingXIComposition,
+  getSpinStyleCategory,
+  isEligibleAIWicketkeeper,
+  isGenuinePaceOption,
+  isGenuineSpinOption,
+  isLeftHandedBatter,
+  selectComplementaryLeadershipPair,
+  type PlayingXICompositionReport,
+  type SpinStyleCategory
+} from './squadOptimizer.ts';
+import {
+  isStrategicCaptaincyCandidateName,
+  isStrategicViceCaptaincyCandidateName
+} from './valuation.ts';
 
 export function getPlayerBattingRating(p: TournamentPlayerRecord): number {
   return Math.round(
@@ -541,14 +558,336 @@ function scorePlayerForAI(
   return score;
 }
 
+interface AICandidateMeta {
+  player: TournamentPlayerRecord;
+  score: number;
+  isOS: boolean;
+  isLHB: boolean;
+  isPace: boolean;
+  isSpin: boolean;
+  spinMask: number; // bitmask: 1=SLA, 2=LWS, 4=LEG, 8=OFF, 16=MIXED
+  isSpecSpin: boolean;
+  isSpinAR: boolean;
+  isSpecPace: boolean;
+  isPaceAR: boolean;
+  isMarquee1Wk: boolean;
+  isSpecWk: boolean;
+  isEligWk: boolean;
+  isOpener: boolean;
+  isFinisher: boolean;
+  isDeathBowler: boolean;
+}
+
+function spinStyleToBit(style: SpinStyleCategory | null): number {
+  switch (style) {
+    case 'SLA':
+      return 1;
+    case 'LWS':
+      return 2;
+    case 'LEG':
+      return 4;
+    case 'OFF':
+      return 8;
+    case 'MIXED':
+      return 16;
+    default:
+      return 0;
+  }
+}
+
+function countBits(mask: number): number {
+  let m = mask;
+  let c = 0;
+  while (m !== 0) {
+    c += m & 1;
+    m >>>= 1;
+  }
+  return c;
+}
+
+function solveConstrainedAIXI(
+  scored: Array<{ player: TournamentPlayerRecord; score: number }>,
+  maxOverseas: number,
+  constraints: {
+    minPace: number;
+    minSpin: number;
+    minSpecSpin: number;
+    minSpinAR: number;
+    minDistinctSpinStyles: number;
+    minMarquee1Wk: number;
+    minSpecWk: number;
+    minEligWk: number;
+    minLhb: number;
+    maxLhb: number;
+  }
+): TournamentPlayerRecord[] | null {
+  const metas: AICandidateMeta[] = scored.map(({ player, score }) => {
+    const bowlCat = classifyBowlingOption(player);
+    const spinStyle = getSpinStyleCategory(player);
+    const isSpecSpin = bowlCat === 'SPECIALIST_SPIN';
+    const isSpinAR = bowlCat === 'SPIN_ALL_ROUNDER';
+    const isSpecPace =
+      bowlCat === 'SPECIALIST_FAST' || bowlCat === 'SPECIALIST_FAST_MEDIUM';
+    const isPaceAR = bowlCat === 'PACE_ALL_ROUNDER';
+    const isPace = isSpecPace || isPaceAR;
+    const isSpin = isSpecSpin || isSpinAR;
+    return {
+      player,
+      score,
+      isOS: player.isOverseas,
+      isLHB: isLeftHandedBatter(player),
+      isPace,
+      isSpin,
+      spinMask: isSpin ? spinStyleToBit(spinStyle) : 0,
+      isSpecSpin,
+      isSpinAR,
+      isSpecPace,
+      isPaceAR,
+      isMarquee1Wk: isEligibleAIWicketkeeper(player),
+      isSpecWk: isSpecialistWicketkeeper(player),
+      isEligWk: isEligibleWicketkeeper(player),
+      isOpener: player.tacticalTags.includes('Opener'),
+      isFinisher: player.tacticalTags.includes('Finisher'),
+      isDeathBowler: player.tacticalTags.includes('Death Bowler')
+    };
+  });
+
+  const n = metas.length;
+  if (n < 11) return null;
+
+  // Suffix counts for exact pruning
+  const remOS = new Int16Array(n + 1);
+  const remInd = new Int16Array(n + 1);
+  const remLhb = new Int16Array(n + 1);
+  const remRhb = new Int16Array(n + 1);
+  const remPace = new Int16Array(n + 1);
+  const remSpin = new Int16Array(n + 1);
+  const remSpecSpin = new Int16Array(n + 1);
+  const remSpinAR = new Int16Array(n + 1);
+  const remSpinMask = new Int32Array(n + 1);
+  const remM1Wk = new Int16Array(n + 1);
+  const remSpecWk = new Int16Array(n + 1);
+  const remEligWk = new Int16Array(n + 1);
+
+  for (let i = n - 1; i >= 0; i--) {
+    const m = metas[i];
+    remOS[i] = remOS[i + 1] + (m.isOS ? 1 : 0);
+    remInd[i] = remInd[i + 1] + (m.isOS ? 0 : 1);
+    remLhb[i] = remLhb[i + 1] + (m.isLHB ? 1 : 0);
+    remRhb[i] = remRhb[i + 1] + (m.isLHB ? 0 : 1);
+    remPace[i] = remPace[i + 1] + (m.isPace ? 1 : 0);
+    remSpin[i] = remSpin[i + 1] + (m.isSpin ? 1 : 0);
+    remSpecSpin[i] = remSpecSpin[i + 1] + (m.isSpecSpin ? 1 : 0);
+    remSpinAR[i] = remSpinAR[i + 1] + (m.isSpinAR ? 1 : 0);
+    remSpinMask[i] = remSpinMask[i + 1] | m.spinMask;
+    remM1Wk[i] = remM1Wk[i + 1] + (m.isMarquee1Wk ? 1 : 0);
+    remSpecWk[i] = remSpecWk[i + 1] + (m.isSpecWk ? 1 : 0);
+    remEligWk[i] = remEligWk[i + 1] + (m.isEligWk ? 1 : 0);
+  }
+
+  // Verify global feasibility before branching
+  if (
+    remPace[0] < constraints.minPace ||
+    remSpin[0] < constraints.minSpin ||
+    remSpecSpin[0] < constraints.minSpecSpin ||
+    remSpinAR[0] < constraints.minSpinAR ||
+    countBits(remSpinMask[0]) < constraints.minDistinctSpinStyles ||
+    remM1Wk[0] < constraints.minMarquee1Wk ||
+    remSpecWk[0] < constraints.minSpecWk ||
+    remEligWk[0] < constraints.minEligWk ||
+    remLhb[0] < constraints.minLhb ||
+    remRhb[0] < 11 - constraints.maxLhb ||
+    remInd[0] < 11 - maxOverseas
+  ) {
+    return null;
+  }
+
+  // Precompute simple upper bound: metas is sorted descending by score
+  const suffixTopSum = (start: number, k: number): number => {
+    let s = 0;
+    const end = Math.min(n, start + k);
+    for (let i = start; i < end; i++) s += metas[i].score;
+    return s;
+  };
+
+  // Max bonus = 26 (4 distinct spin styles) + 16 (specSpin+spinAR) + 9 (openers) + 4 (finisher) + 3 (death) + 4 (specPace) + 4 (specPace+paceAR) = 66
+  const MAX_BONUS = 66;
+  const MAX_NODES = 65000;
+  let nodes = 0;
+  let bestObjective = -Infinity;
+  let bestIndices: number[] | null = null;
+  const chosen: number[] = [];
+
+  const dfs = (
+    idx: number,
+    picked: number,
+    os: number,
+    lhb: number,
+    pace: number,
+    spin: number,
+    spinMask: number,
+    specSpin: number,
+    spinAR: number,
+    specPace: number,
+    paceAR: number,
+    m1Wk: number,
+    specWk: number,
+    eligWk: number,
+    openers: number,
+    finishers: number,
+    deathBowlers: number,
+    sumScore: number
+  ): void => {
+    if (nodes++ > MAX_NODES) return;
+
+    const need = 11 - picked;
+    if (need === 0) {
+      if (
+        pace < constraints.minPace ||
+        spin < constraints.minSpin ||
+        specSpin < constraints.minSpecSpin ||
+        spinAR < constraints.minSpinAR ||
+        countBits(spinMask) < constraints.minDistinctSpinStyles ||
+        m1Wk < constraints.minMarquee1Wk ||
+        specWk < constraints.minSpecWk ||
+        eligWk < constraints.minEligWk ||
+        lhb < constraints.minLhb ||
+        lhb > constraints.maxLhb
+      ) {
+        return;
+      }
+      const distinctStyles = countBits(spinMask);
+      let bonus = 0;
+      if (distinctStyles >= 2) bonus += 20 + Math.min(2, distinctStyles - 2) * 3;
+      if (specSpin >= 1 && spinAR >= 1) bonus += 16;
+      if (openers >= 2) bonus += 9;
+      else if (openers === 1) bonus += 4;
+      if (finishers >= 1) bonus += 4;
+      if (deathBowlers >= 1) bonus += 3;
+      if (specPace >= 1) bonus += 4;
+      if (specPace >= 1 && paceAR >= 1) bonus += 4;
+
+      const obj = sumScore + bonus;
+      if (obj > bestObjective) {
+        bestObjective = obj;
+        bestIndices = [...chosen];
+      }
+      return;
+    }
+
+    if (idx >= n || n - idx < need) return;
+    if (remInd[idx] < Math.max(0, need - (maxOverseas - os))) return;
+    if (lhb + remLhb[idx] < constraints.minLhb) return;
+    const minFutureLhb = Math.max(0, need - remRhb[idx]);
+    if (lhb + minFutureLhb > constraints.maxLhb) return;
+    if (pace + remPace[idx] < constraints.minPace) return;
+    if (spin + remSpin[idx] < constraints.minSpin) return;
+    if (specSpin + remSpecSpin[idx] < constraints.minSpecSpin) return;
+    if (spinAR + remSpinAR[idx] < constraints.minSpinAR) return;
+    if (countBits(spinMask | remSpinMask[idx]) < constraints.minDistinctSpinStyles) return;
+    if (m1Wk + remM1Wk[idx] < constraints.minMarquee1Wk) return;
+    if (specWk + remSpecWk[idx] < constraints.minSpecWk) return;
+    if (eligWk + remEligWk[idx] < constraints.minEligWk) return;
+
+    if (bestIndices !== null) {
+      if (sumScore + suffixTopSum(idx, need) + MAX_BONUS <= bestObjective) {
+        return;
+      }
+    }
+
+    const m = metas[idx];
+
+    // Branch 1: Include metas[idx] if legal against hard upper bounds
+    const canPickOs = !m.isOS || os < maxOverseas;
+    const canPickLhb = !m.isLHB || lhb < constraints.maxLhb;
+    if (canPickOs && canPickLhb) {
+      chosen.push(idx);
+      dfs(
+        idx + 1,
+        picked + 1,
+        os + (m.isOS ? 1 : 0),
+        lhb + (m.isLHB ? 1 : 0),
+        pace + (m.isPace ? 1 : 0),
+        spin + (m.isSpin ? 1 : 0),
+        spinMask | m.spinMask,
+        specSpin + (m.isSpecSpin ? 1 : 0),
+        spinAR + (m.isSpinAR ? 1 : 0),
+        specPace + (m.isSpecPace ? 1 : 0),
+        paceAR + (m.isPaceAR ? 1 : 0),
+        m1Wk + (m.isMarquee1Wk ? 1 : 0),
+        specWk + (m.isSpecWk ? 1 : 0),
+        eligWk + (m.isEligWk ? 1 : 0),
+        openers + (m.isOpener ? 1 : 0),
+        finishers + (m.isFinisher ? 1 : 0),
+        deathBowlers + (m.isDeathBowler ? 1 : 0),
+        sumScore + m.score
+      );
+      chosen.pop();
+    }
+
+    // Branch 2: Skip metas[idx] only if all constraints remain feasible without it
+    if (
+      n - (idx + 1) >= need &&
+      (!m.isMarquee1Wk || m1Wk + remM1Wk[idx + 1] >= constraints.minMarquee1Wk) &&
+      (!m.isSpecWk || specWk + remSpecWk[idx + 1] >= constraints.minSpecWk) &&
+      (!m.isEligWk || eligWk + remEligWk[idx + 1] >= constraints.minEligWk) &&
+      (!m.isPace || pace + remPace[idx + 1] >= constraints.minPace) &&
+      (!m.isSpin || spin + remSpin[idx + 1] >= constraints.minSpin) &&
+      (!m.isSpecSpin || specSpin + remSpecSpin[idx + 1] >= constraints.minSpecSpin) &&
+      (!m.isSpinAR || spinAR + remSpinAR[idx + 1] >= constraints.minSpinAR) &&
+      (!m.isLHB || lhb + remLhb[idx + 1] >= constraints.minLhb)
+    ) {
+      dfs(
+        idx + 1,
+        picked,
+        os,
+        lhb,
+        pace,
+        spin,
+        spinMask,
+        specSpin,
+        spinAR,
+        specPace,
+        paceAR,
+        m1Wk,
+        specWk,
+        eligWk,
+        openers,
+        finishers,
+        deathBowlers,
+        sumScore
+      );
+    }
+  };
+
+  dfs(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+  if (!bestIndices) return null;
+  return (bestIndices as number[]).map((i) => metas[i].player);
+}
+
+export function validateAIPlayingXIComposition(
+  selection: TeamMatchSelection,
+  team: SeasonFranchiseSnapshot,
+  config: TournamentSetupConfig
+): PlayingXICompositionReport {
+  const byId = new Map(team.squad.map((p) => [p.playerId, p]));
+  const xiPlayers = selection.playingXIIds
+    .map((id) => byId.get(id))
+    .filter((p): p is TournamentPlayerRecord => Boolean(p));
+  return evaluatePlayingXIComposition(xiPlayers, config.maxOverseasInXI);
+}
+
 export function selectAIPlayingXI(
   team: SeasonFranchiseSnapshot,
   opponent: SeasonFranchiseSnapshot,
   venue: VenueProfile,
   config: TournamentSetupConfig,
   seed = 202601,
-  markConfirmed = true
+  markConfirmed = true,
+  options?: { enforceAIComposition?: boolean }
 ): TeamMatchSelection {
+  const enforceAIComposition = options?.enforceAIComposition ?? !team.isHuman;
   const available = team.squad.filter((p) => p.isAvailable);
   const scored = available
     .map((p) => ({
@@ -557,86 +896,228 @@ export function selectAIPlayingXI(
     }))
     .sort((a, b) => b.score - a.score);
 
-  const selected: TournamentPlayerRecord[] = [];
+  let selected: TournamentPlayerRecord[] = [];
   const selectedIds = new Set<string>();
   let overseasCount = 0;
 
-  const canAdd = (p: TournamentPlayerRecord) => {
-    if (selectedIds.has(p.playerId)) return false;
-    if (selected.length >= 11) return false;
-    if (p.isOverseas && overseasCount >= config.maxOverseasInXI) return false;
-    return true;
-  };
+  if (enforceAIComposition && available.length >= 11) {
+    const availEligibleWks = available.filter((p) => isEligibleAIWicketkeeper(p)).length;
+    const availSpecWks = available.filter((p) => isSpecialistWicketkeeper(p)).length;
+    const availEligWks = available.filter((p) => isEligibleWicketkeeper(p)).length;
+    const availPace = available.filter((p) => isGenuinePaceOption(p)).length;
+    const availSpin = available.filter((p) => isGenuineSpinOption(p)).length;
+    const availLhb = available.filter((p) => isLeftHandedBatter(p)).length;
+    const availRhb = available.length - availLhb;
 
-  const addPlayer = (p: TournamentPlayerRecord) => {
-    selected.push(p);
-    selectedIds.add(p.playerId);
-    if (p.isOverseas) overseasCount++;
-  };
+    const reqM1Wk = availEligibleWks >= AI_XI_REQUIREMENTS.minEligibleWks ? AI_XI_REQUIREMENTS.minEligibleWks : 0;
+    const reqSpecWk = availSpecWks >= 1 ? 1 : 0;
+    const reqEligWk = availEligWks >= 1 ? 1 : 0;
+    const reqPace = Math.min(AI_XI_REQUIREMENTS.minPaceOptions, availPace);
+    const reqSpin = Math.min(AI_XI_REQUIREMENTS.minSpinOptions, availSpin);
+    const reqMinLhb = Math.min(AI_XI_REQUIREMENTS.minLeftHandBatters, availLhb);
+    const reqMaxLhb = Math.max(reqMinLhb, Math.min(AI_XI_REQUIREMENTS.maxLeftHandBatters, Math.max(0, 11 - Math.min(availRhb, 11 - AI_XI_REQUIREMENTS.maxLeftHandBatters))));
 
-  // Step 1: Mandatory wicketkeeper (prefer designated Wicketkeeper Batter, fallback to Pure Batter)
-  const topWK =
-    scored.find((s) => isSpecialistWicketkeeper(s.player) && canAdd(s.player)) ??
-    scored.find((s) => isPureBatter(s.player) && canAdd(s.player));
-  if (topWK) addPlayer(topWK.player);
-
-  // Step 2: Ensure 2 openers if possible
-  for (const s of scored) {
-    if (selected.filter((p) => p.tacticalTags.includes('Opener')).length >= 2) break;
-    if (s.player.tacticalTags.includes('Opener') && canAdd(s.player)) {
-      addPlayer(s.player);
+    const availSpecSpin = available.filter((p) => classifyBowlingOption(p) === 'SPECIALIST_SPIN').length;
+    const availSpinAR = available.filter((p) => classifyBowlingOption(p) === 'SPIN_ALL_ROUNDER').length;
+    const availSpinStyles = new Set<SpinStyleCategory>();
+    for (const p of available) {
+      if (isGenuineSpinOption(p)) {
+        const s = getSpinStyleCategory(p);
+        if (s) availSpinStyles.add(s);
+      }
     }
-  }
+    const reqSpecSpin = availSpecSpin >= 1 ? 1 : 0;
+    const reqSpinAR = availSpinAR >= 1 ? 1 : 0;
+    const reqDistinctSpinStyles = availSpinStyles.size >= 2 ? 2 : 0;
 
-  // Step 3: Build bowling attack (aim for at least 5 bowlers / all-rounders)
-  const targetSpin =
-    venue.spinAssistance >= 75 || FRANCHISE_BY_CODE[team.code].strategy.spinPriority >= 1.25 ? 2 : 1;
-  let pickedSpin = selected.filter((p) => isEligibleBowler(p) && isSpinBowlerProfile(p)).length;
-  for (const s of scored) {
-    if (pickedSpin >= targetSpin) break;
-    if (isEligibleBowler(s.player) && isSpinBowlerProfile(s.player) && canAdd(s.player)) {
-      addPlayer(s.player);
-      pickedSpin++;
-    }
-  }
+    // Progressive attempt ladder: strongly prefer spin AR + specialist spinner + 2 distinct spin styles
+    // while NEVER weakening mandatory pace, spin, eligible WK, or LHB requirements.
+    const strictMaxLhb = Math.max(reqMinLhb, AI_XI_REQUIREMENTS.maxLeftHandBatters);
+    const attempts = [
+      {
+        minPace: reqPace,
+        minSpin: reqSpin,
+        minSpecSpin: reqSpecSpin,
+        minSpinAR: reqSpinAR,
+        minDistinctSpinStyles: reqDistinctSpinStyles,
+        minMarquee1Wk: reqM1Wk,
+        minSpecWk: reqSpecWk,
+        minEligWk: reqEligWk,
+        minLhb: reqMinLhb,
+        maxLhb: strictMaxLhb
+      },
+      {
+        minPace: reqPace,
+        minSpin: reqSpin,
+        minSpecSpin: reqSpecSpin,
+        minSpinAR: reqSpinAR,
+        minDistinctSpinStyles: 0,
+        minMarquee1Wk: reqM1Wk,
+        minSpecWk: reqSpecWk,
+        minEligWk: reqEligWk,
+        minLhb: reqMinLhb,
+        maxLhb: strictMaxLhb
+      },
+      {
+        minPace: reqPace,
+        minSpin: reqSpin,
+        minSpecSpin: 0,
+        minSpinAR: 0,
+        minDistinctSpinStyles: reqDistinctSpinStyles,
+        minMarquee1Wk: reqM1Wk,
+        minSpecWk: reqSpecWk,
+        minEligWk: reqEligWk,
+        minLhb: reqMinLhb,
+        maxLhb: strictMaxLhb
+      },
+      {
+        minPace: reqPace,
+        minSpin: reqSpin,
+        minSpecSpin: 0,
+        minSpinAR: 0,
+        minDistinctSpinStyles: 0,
+        minMarquee1Wk: reqM1Wk,
+        minSpecWk: reqSpecWk,
+        minEligWk: reqEligWk,
+        minLhb: reqMinLhb,
+        maxLhb: strictMaxLhb
+      },
+      {
+        minPace: reqPace,
+        minSpin: reqSpin,
+        minSpecSpin: 0,
+        minSpinAR: 0,
+        minDistinctSpinStyles: 0,
+        minMarquee1Wk: reqM1Wk,
+        minSpecWk: reqSpecWk,
+        minEligWk: reqEligWk,
+        minLhb: reqMinLhb,
+        maxLhb: reqMaxLhb
+      },
+      {
+        minPace: reqPace,
+        minSpin: reqSpin,
+        minSpecSpin: 0,
+        minSpinAR: 0,
+        minDistinctSpinStyles: 0,
+        minMarquee1Wk: reqM1Wk,
+        minSpecWk: reqSpecWk,
+        minEligWk: reqEligWk,
+        minLhb: Math.max(0, reqMinLhb - 1),
+        maxLhb: Math.min(11, AI_XI_REQUIREMENTS.maxLeftHandBatters + 1)
+      },
+      {
+        minPace: Math.max(0, reqPace - 1),
+        minSpin: Math.max(0, reqSpin - 1),
+        minSpecSpin: 0,
+        minSpinAR: 0,
+        minDistinctSpinStyles: 0,
+        minMarquee1Wk: reqM1Wk,
+        minSpecWk: reqSpecWk,
+        minEligWk: reqEligWk,
+        minLhb: 0,
+        maxLhb: 11
+      }
+    ];
 
-  for (const s of scored) {
-    if (selected.filter((p) => isEligibleBowler(p)).length >= 5) break;
-    if (isEligibleBowler(s.player) && canAdd(s.player)) {
-      addPlayer(s.player);
-    }
-  }
-
-  // Step 4: Fill remaining slots up to 11 by highest tactical score
-  for (const s of scored) {
-    if (selected.length >= 11) break;
-    if (canAdd(s.player)) addPlayer(s.player);
-  }
-
-  // Emergency fallback if overseas constraint somehow left <11 (rare)
-  if (selected.length < 11) {
-    for (const s of scored) {
-      if (selected.length >= 11) break;
-      if (!selectedIds.has(s.player.playerId)) {
-        addPlayer(s.player);
+    for (const c of attempts) {
+      const solved = solveConstrainedAIXI(scored, config.maxOverseasInXI, c);
+      if (solved && solved.length === 11) {
+        selected = solved;
+        for (const p of solved) {
+          selectedIds.add(p.playerId);
+          if (p.isOverseas) overseasCount++;
+        }
+        break;
       }
     }
   }
 
-  // Assign Wicketkeeper using existing scored priority: designated WK first, then Pure Batter fallback (never All-rounder/Bowler)
+  // Standard greedy selection (used for human Auto Playing XI suggestions OR extreme fallback)
+  if (selected.length < 11) {
+    selected = [];
+    selectedIds.clear();
+    overseasCount = 0;
+
+    const canAdd = (p: TournamentPlayerRecord) => {
+      if (selectedIds.has(p.playerId)) return false;
+      if (selected.length >= 11) return false;
+      if (p.isOverseas && overseasCount >= config.maxOverseasInXI) return false;
+      return true;
+    };
+
+    const addPlayer = (p: TournamentPlayerRecord) => {
+      selected.push(p);
+      selectedIds.add(p.playerId);
+      if (p.isOverseas) overseasCount++;
+    };
+
+    // Step 1: Mandatory wicketkeeper (prefer Marquee Set 1 / Set 1 WK, then designated WK, fallback to Pure Batter)
+    const topWK =
+      scored.find((s) => isEligibleAIWicketkeeper(s.player) && canAdd(s.player)) ??
+      scored.find((s) => isSpecialistWicketkeeper(s.player) && canAdd(s.player)) ??
+      scored.find((s) => isPureBatter(s.player) && canAdd(s.player));
+    if (topWK) addPlayer(topWK.player);
+
+    // Step 2: Ensure 2 openers if possible
+    for (const s of scored) {
+      if (selected.filter((p) => p.tacticalTags.includes('Opener')).length >= 2) break;
+      if (s.player.tacticalTags.includes('Opener') && canAdd(s.player)) {
+        addPlayer(s.player);
+      }
+    }
+
+    // Step 3: Build bowling attack (aim for at least 5 bowlers / all-rounders)
+    const targetSpin =
+      venue.spinAssistance >= 75 || FRANCHISE_BY_CODE[team.code].strategy.spinPriority >= 1.25 ? 2 : 1;
+    let pickedSpin = selected.filter((p) => isEligibleBowler(p) && isSpinBowlerProfile(p)).length;
+    for (const s of scored) {
+      if (pickedSpin >= targetSpin) break;
+      if (isEligibleBowler(s.player) && isSpinBowlerProfile(s.player) && canAdd(s.player)) {
+        addPlayer(s.player);
+        pickedSpin++;
+      }
+    }
+
+    for (const s of scored) {
+      if (selected.filter((p) => isEligibleBowler(p)).length >= 5) break;
+      if (isEligibleBowler(s.player) && canAdd(s.player)) {
+        addPlayer(s.player);
+      }
+    }
+
+    // Step 4: Fill remaining slots up to 11 by highest tactical score
+    for (const s of scored) {
+      if (selected.length >= 11) break;
+      if (canAdd(s.player)) addPlayer(s.player);
+    }
+
+    // Emergency fallback if overseas constraint somehow left <11 (rare)
+    if (selected.length < 11) {
+      for (const s of scored) {
+        if (selected.length >= 11) break;
+        if (!selectedIds.has(s.player.playerId)) {
+          addPlayer(s.player);
+        }
+      }
+    }
+  }
+
+  // Assign Wicketkeeper:
+  // If AI team has an eligible WK (Marquee Set 1 or Set 1) in XI, strictly assign them (never displaced by a later-set WK).
   const scoredSelected = scored
     .filter((s) => selectedIds.has(s.player.playerId))
     .map((s) => s.player);
-  const wk = selectDefaultWicketkeeper(scoredSelected);
+  const wk =
+    (enforceAIComposition
+      ? scoredSelected.find((p) => isEligibleAIWicketkeeper(p))
+      : undefined) ?? selectDefaultWicketkeeper(scoredSelected);
 
-  // Assign Captain & Vice-Captain
-  const captainRank = [...selected].sort((a, b) => {
-    const aCap = (a.tacticalTags.includes('Captaincy') ? 25 : 0) + a.attributes.experience * 0.6 + getPlayerBattingRating(a) * 0.2;
-    const bCap = (b.tacticalTags.includes('Captaincy') ? 25 : 0) + b.attributes.experience * 0.6 + getPlayerBattingRating(b) * 0.2;
-    return bCap - aCap;
+  // Assign complementary Captain & Vice-Captain partnership
+  const { captain, viceCaptain } = selectComplementaryLeadershipPair(selected, {
+    isStrategicCap: isStrategicCaptaincyCandidateName,
+    isStrategicVc: isStrategicViceCaptaincyCandidateName
   });
-  const captain = captainRank[0];
-  const viceCaptain = captainRank[1] ?? captainRank[0];
 
   // Order Batting XI: Openers -> Top Order -> Middle Order -> Finishers -> All-rounders -> Tail bowlers
   const batSlotWeight = (p: TournamentPlayerRecord): number => {
@@ -656,10 +1137,15 @@ export function selectAIPlayingXI(
     return getPlayerBattingRating(b) - getPlayerBattingRating(a);
   });
 
-  // Preferred bowling order sorted by bowling rating + venue relevance
+  // Preferred bowling order: genuine pace/spin options ahead of occasional part-timers
   const preferredBowlers = selected
     .filter((p) => isEligibleBowler(p))
-    .sort((a, b) => getPlayerBowlingRating(b) - getPlayerBowlingRating(a))
+    .sort((a, b) => {
+      const aGenuine = isGenuinePaceOption(a) || isGenuineSpinOption(a) ? 1 : 0;
+      const bGenuine = isGenuinePaceOption(b) || isGenuineSpinOption(b) ? 1 : 0;
+      if (aGenuine !== bGenuine) return bGenuine - aGenuine;
+      return getPlayerBowlingRating(b) - getPlayerBowlingRating(a);
+    })
     .map((p) => p.playerId);
 
   // Substitute bench & Impact Player candidates
@@ -684,8 +1170,7 @@ export function selectAIPlayingXI(
   }
 
   const strat = FRANCHISE_BY_CODE[team.code].strategy;
-  const spinPicked = selected.filter((p) => isEligibleBowler(p) && isSpinBowlerProfile(p)).length;
-  const pacePicked = selected.filter((p) => isEligibleBowler(p) && !isSpinBowlerProfile(p)).length;
+  const compReport = evaluatePlayingXIComposition(selected, config.maxOverseasInXI);
 
   const selection: TeamMatchSelection = {
     franchiseCode: team.code,
@@ -700,7 +1185,7 @@ export function selectAIPlayingXI(
     impactPlayerCandidateIds,
     primaryImpactPlayerId,
     isConfirmed: markConfirmed,
-    selectionReasoning: `${strat.philosophyTitle} tailored for ${venue.city} (${pacePicked} pace, ${spinPicked} spin, ${overseasCount}/${config.maxOverseasInXI} overseas).`
+    selectionReasoning: `${strat.philosophyTitle} tailored for ${venue.city} (${compReport.paceOptions.length} pace, ${compReport.spinOptions.length} spin, ${compReport.leftHandBatters.length} LHB, ${overseasCount}/${config.maxOverseasInXI} overseas).`
   };
 
   return selection;
@@ -788,7 +1273,9 @@ export function initializeFixturePreparation(
       controlMode === 'MANUAL_SINGLE_TEAM' && controlledFranchise === team.code;
 
     if (!isSideHuman) {
-      const aiSel = selectAIPlayingXI(team, opp, venue, config, seed + fixture.matchNumber, true);
+      const aiSel = selectAIPlayingXI(team, opp, venue, config, seed + fixture.matchNumber, true, {
+        enforceAIComposition: true
+      });
       aiSel.isHuman = false;
       return aiSel;
     }
@@ -801,7 +1288,8 @@ export function initializeFixturePreparation(
         venue,
         config,
         seed + fixture.matchNumber,
-        false
+        false,
+        { enforceAIComposition: false }
       );
       suggested.isHuman = true;
       return suggested;

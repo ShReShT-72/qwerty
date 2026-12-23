@@ -16,7 +16,7 @@ interface StandingsAndPlayoffsViewProps {
   onOpenLiveMatch: (fixtureId: string) => void;
   onDeleteMatch?: (fixtureId: string) => Promise<void>;
   onBackToDashboard: () => void;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   savingPortable?: boolean;
 }
 

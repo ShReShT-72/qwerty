@@ -17,7 +17,7 @@ interface FixtureCalendarViewProps {
   onSimulateMatch: (fixtureId: string) => Promise<void>;
   onOpenLiveMatch: (fixtureId: string) => void;
   onDeleteMatch?: (fixtureId: string) => Promise<void>;
-  onSaveGame?: () => void | Promise<void>;
+  onSaveGame?: () => void | boolean | Promise<void | boolean>;
   savingPortable?: boolean;
 }
 
@@ -589,13 +589,20 @@ export function FixtureCalendarView({
                                   <span className="text-amber-400">{pairTypeLabel(fixture)}</span>
                                 </p>
                                 {fixture.result && (
-                                  <p className="font-mono text-emerald-300 tabular-nums">
-                                    {fixture.homeFranchise}: {fixture.result.homeScoreText} · {fixture.awayFranchise}:{' '}
-                                    {fixture.result.awayScoreText}
-                                    {fixture.result.playerOfTheMatchName
-                                      ? ` · POTM: ${fixture.result.playerOfTheMatchName}`
-                                      : ''}
-                                  </p>
+                                  <div className="space-y-0.5 font-mono tabular-nums">
+                                    <p className="text-emerald-300">
+                                      {fixture.homeFranchise}: {fixture.result.homeScoreText} · {fixture.awayFranchise}:{' '}
+                                      {fixture.result.awayScoreText}
+                                      {fixture.result.playerOfTheMatchName
+                                        ? ` · POTM: ${fixture.result.playerOfTheMatchName}`
+                                        : ''}
+                                    </p>
+                                    {fixture.result.superOverPlayed && fixture.result.superOverSummaryText && (
+                                      <p className="text-amber-300 font-semibold">
+                                        {fixture.result.superOverSummaryText}
+                                      </p>
+                                    )}
+                                  </div>
                                 )}
                                 {venue && (
                                   <p className="text-slate-400">
