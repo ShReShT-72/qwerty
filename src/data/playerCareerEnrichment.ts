@@ -325,7 +325,7 @@ export const PLAYER_CAREER_ENRICHMENT: Record<string, PlayerCareerEnrichmentReco
   "cat_314": {"dateOfBirth":"2001-05-25","formatStats":{"ipl":{"batting":{"matches":1,"innings":1,"runs":4,"highestScore":"4","battingAvg":4,"strikeRate":200,"centuries":0,"halfCenturies":0,"fours":1,"sixes":0},"bowling":{"matches":1,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}},"t20":null,"odi":null,"test":null},"iplFranchiseHistory":["RR"],"iplFranchiseStints":[{"franchiseCode":"RR","franchiseName":"Rajasthan Royals","seasons":[2026],"matches":1,"isCurrent":true}],"profileAuditStatus":"VERIFIED"},
   "cat_315": {"dateOfBirth":"1996-09-29","formatStats":{"ipl":{"batting":{"matches":4,"innings":4,"runs":10,"highestScore":"7","battingAvg":2.5,"strikeRate":38.47,"centuries":0,"halfCenturies":0,"fours":0,"sixes":0},"bowling":{"matches":4,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}},"t20":null,"odi":null,"test":null},"iplFranchiseHistory":["SRH","DC"],"iplFranchiseStints":[{"franchiseCode":"SRH","franchiseName":"Sunrisers Hyderabad","seasons":[2018,2019],"matches":2},{"franchiseCode":"DC","franchiseName":"Delhi Capitals","seasons":[2024],"matches":2}],"profileAuditStatus":"VERIFIED"},
   "cat_316": {"dateOfBirth":"2000-05-27","formatStats":{"ipl":{"batting":{"matches":3,"innings":3,"runs":18,"highestScore":"9","battingAvg":6,"strikeRate":120,"centuries":0,"halfCenturies":0,"fours":1,"sixes":1},"bowling":{"matches":3,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}},"t20":null,"odi":null,"test":null},"iplFranchiseHistory":["RCB"],"iplFranchiseStints":[{"franchiseCode":"RCB","franchiseName":"Royal Challengers Bengaluru","seasons":[2024],"matches":3}],"profileAuditStatus":"VERIFIED"},
-  "cat_317": {"dateOfBirth":null,"formatStats":null,"iplFranchiseHistory":[],"iplFranchiseStints":[],"profileAuditStatus":"PARTIAL"},
+  "cat_317": {"dateOfBirth":"2005-07-20","formatStats":null,"iplFranchiseHistory":[],"iplFranchiseStints":[],"profileAuditStatus":"VERIFIED"},
   "cat_318": {"dateOfBirth":"1993-07-24","formatStats":{"ipl":{"batting":{"matches":7,"innings":1,"runs":0,"highestScore":"0","battingAvg":0,"strikeRate":0,"centuries":0,"halfCenturies":0,"fours":0,"sixes":0},"bowling":{"matches":7,"innings":7,"wickets":7,"bowlingAvg":33,"economy":10.42,"bowlingStrikeRate":19,"bestBowling":"2/42","fiveWickets":0}},"t20":null,"odi":null,"test":null},"iplFranchiseHistory":["CSK","RR"],"iplFranchiseStints":[{"franchiseCode":"CSK","franchiseName":"Chennai Super Kings","seasons":[2018,2021],"matches":3},{"franchiseCode":"RR","franchiseName":"Rajasthan Royals","seasons":[2023],"matches":4}],"profileAuditStatus":"VERIFIED"},
   "cat_319": {"dateOfBirth":"2004-01-01","formatStats":null,"iplFranchiseHistory":[],"iplFranchiseStints":[],"profileAuditStatus":"VERIFIED"},
   "cat_320": {"dateOfBirth":"2002-08-22","formatStats":null,"iplFranchiseHistory":[],"iplFranchiseStints":[],"profileAuditStatus":"VERIFIED"},
@@ -635,6 +635,87 @@ export const PLAYER_CAREER_ENRICHMENT: Record<string, PlayerCareerEnrichmentReco
     "dateOfBirth": "1991-06-04",
     "formatStats": null,
     "iplFranchiseHistory": ["RR", "CSK"],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_baba_indrajith": {
+    "dateOfBirth": "1994-07-08",
+    "formatStats": {
+      "ipl": {
+        "batting": {"matches":3,"innings":3,"runs":21,"highestScore":"15","battingAvg":7,"strikeRate":70,"centuries":0,"halfCenturies":0,"fours":2,"sixes":0},
+        "bowling": {"matches":3,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}
+      },
+      "t20": null,
+      "odi": null,
+      "test": null
+    },
+    "iplFranchiseHistory": ["KKR"],
+    "iplFranchiseStints": [
+      {"franchiseCode":"KKR","franchiseName":"Kolkata Knight Riders","seasons":[2022],"matches":3}
+    ],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_dinesh_bana": {
+    "dateOfBirth": "2004-12-15",
+    "formatStats": null,
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_bas_de_leede": {
+    "dateOfBirth": "1999-11-15",
+    "formatStats": {
+      "ipl": null,
+      "t20": {
+        "batting": {"matches":49,"innings":44,"runs":881,"highestScore":"91*","battingAvg":27.53,"strikeRate":106.66,"centuries":0,"halfCenturies":5,"fours":65,"sixes":24},
+        "bowling": {"matches":49,"innings":38,"wickets":44,"bowlingAvg":19.43,"economy":7.97,"bowlingStrikeRate":14.64,"bestBowling":"3/17","fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":64,"innings":59,"runs":1574,"highestScore":"145","battingAvg":30.27,"strikeRate":73.72,"centuries":2,"halfCenturies":7,"fours":114,"sixes":34},
+        "bowling": {"matches":64,"innings":45,"wickets":48,"bowlingAvg":32.94,"economy":5.89,"bowlingStrikeRate":33.56,"bestBowling":"5/52","fiveWickets":1}
+      },
+      "test": null
+    },
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_lorcan_tucker": {
+    "dateOfBirth": "1996-09-10",
+    "formatStats": {
+      "ipl": null,
+      "t20": {
+        "batting": {"matches":93,"innings":87,"runs":1795,"highestScore":"94*","battingAvg":23.01,"strikeRate":123.79,"centuries":0,"halfCenturies":12,"fours":168,"sixes":46},
+        "bowling": {"matches":93,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}
+      },
+      "odi": {
+        "batting": {"matches":67,"innings":57,"runs":1196,"highestScore":"85","battingAvg":23.45,"strikeRate":83.81,"centuries":0,"halfCenturies":5,"fours":107,"sixes":18},
+        "bowling": {"matches":67,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}
+      },
+      "test": {
+        "batting": {"matches":10,"innings":20,"runs":753,"highestScore":"108","battingAvg":41.83,"strikeRate":59.95,"centuries":1,"halfCenturies":5,"fours":96,"sixes":5},
+        "bowling": {"matches":10,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}
+      }
+    },
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_gerhard_erasmus": {
+    "dateOfBirth": "1995-04-11",
+    "formatStats": {
+      "ipl": null,
+      "t20": {
+        "batting": {"matches":92,"innings":88,"runs":2327,"highestScore":"100*","battingAvg":33.24,"strikeRate":129.92,"centuries":1,"halfCenturies":16,"fours":177,"sixes":90},
+        "bowling": {"matches":92,"innings":67,"wickets":70,"bowlingAvg":16.41,"economy":6.12,"bowlingStrikeRate":16.07,"bestBowling":"4/20","fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":90,"innings":87,"runs":3033,"highestScore":"156","battingAvg":38.88,"strikeRate":80.6,"centuries":3,"halfCenturies":23,"fours":241,"sixes":71},
+        "bowling": {"matches":90,"innings":69,"wickets":66,"bowlingAvg":27.17,"economy":4.79,"bowlingStrikeRate":34.2,"bestBowling":"5/28","fiveWickets":2}
+      },
+      "test": null
+    },
+    "iplFranchiseHistory": [],
     "iplFranchiseStints": [],
     "profileAuditStatus": "VERIFIED"
   }

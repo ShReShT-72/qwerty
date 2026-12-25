@@ -682,17 +682,19 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
     }
   },
   "cat_085": {
-    "role": "Spin Bowler",
+    "role": "Bowling All-rounder",
     "battingStyle": "Left-hand bat",
     "bowlingStyle": "Slow left-arm orthodox",
     "age": 33,
     "tacticalTags": [
-      "Finger Spin"
+      "Finger Spin",
+      "Powerplay Bowler",
+      "Finisher"
     ],
     "attributes": {
-      "powerHitting": 24,
-      "anchoring": 18,
-      "finishing": 24,
+      "powerHitting": 66,
+      "anchoring": 56,
+      "finishing": 70,
       "paceBowling": 5,
       "spinBowling": 87,
       "deathBowling": 58,
@@ -1025,19 +1027,20 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
     }
   },
   "cat_107": {
-    "role": "Batter",
+    "role": "Batting All-rounder",
     "battingStyle": "Right-hand bat",
     "bowlingStyle": "Right-arm offbreak",
     "age": 28,
     "tacticalTags": [
-      "Finisher"
+      "Finisher",
+      "Finger Spin"
     ],
     "attributes": {
       "powerHitting": 80,
       "anchoring": 72,
       "finishing": 86,
       "paceBowling": 5,
-      "spinBowling": 5,
+      "spinBowling": 48,
       "deathBowling": 5,
       "fielding": 82,
       "experience": 84,
@@ -3446,21 +3449,20 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
     }
   },
   "cat_234": {
-    "role": "Batting All-rounder",
+    "role": "Batter",
     "battingStyle": "Right-hand bat",
     "bowlingStyle": "Right-arm offbreak",
     "age": 22,
     "tacticalTags": [
-      "Middle Order",
-      "Finger Spin"
+      "Middle Order"
     ],
     "attributes": {
       "powerHitting": 74,
       "anchoring": 71,
       "finishing": 66,
       "paceBowling": 5,
-      "spinBowling": 58,
-      "deathBowling": 38,
+      "spinBowling": 5,
+      "deathBowling": 5,
       "fielding": 75,
       "experience": 62,
       "consistency": 69,
@@ -4309,21 +4311,21 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
     }
   },
   "cat_275": {
-    "role": "Batter",
+    "role": "Batting All-rounder",
     "battingStyle": "Right-hand bat",
     "bowlingStyle": "Right-arm offbreak",
     "age": 31,
     "tacticalTags": [
       "Finisher",
-      "Part-time Bowl"
+      "Finger Spin"
     ],
     "attributes": {
       "powerHitting": 80,
       "anchoring": 72,
       "finishing": 86,
       "paceBowling": 5,
-      "spinBowling": 42,
-      "deathBowling": 14,
+      "spinBowling": 58,
+      "deathBowling": 38,
       "fielding": 82,
       "experience": 84,
       "consistency": 78,
@@ -5225,7 +5227,8 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
   "cat_317": {
     "role": "Wicketkeeper Batter",
     "battingStyle": "Right-hand bat",
-    "bowlingStyle": "Does not bowl",
+    "bowlingStyle": "Right-arm offbreak",
+    "age": 21,
     "tacticalTags": [
       "Middle Order"
     ],

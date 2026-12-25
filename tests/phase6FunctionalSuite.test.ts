@@ -652,7 +652,7 @@ async function runSuiteB_PlayerPoolVerification(baseUrl: string, tempDataDir: st
   assert.strictEqual(catRes.status, 200);
   const expectedPlayerCount = PLAYER_PROFILES.length;
   const expectedSetCount = SET_ORDER.length;
-  assert.strictEqual(expectedPlayerCount, 525, 'Authoritative catalog must have 525 players');
+  assert.strictEqual(expectedPlayerCount, 530, 'Authoritative catalog must have 530 players');
   assert.strictEqual(expectedSetCount, 47, 'Authoritative catalog must have 47 sets');
   assert.strictEqual(catRes.json.players.length, expectedPlayerCount, `Catalog must return ${expectedPlayerCount} players`);
   assert.ok(
@@ -678,8 +678,8 @@ async function runSuiteB_PlayerPoolVerification(baseUrl: string, tempDataDir: st
   }
   const indianCount = players.filter((p) => !p.isOverseas).length;
   const overseasCount = players.filter((p) => p.isOverseas).length;
-  assert.strictEqual(indianCount, 365, 'Catalog must contain 365 Indian players');
-  assert.strictEqual(overseasCount, 159, 'Catalog must contain 159 Overseas players');
+  assert.strictEqual(indianCount, 367, 'Catalog must contain 367 Indian players');
+  assert.strictEqual(overseasCount, 163, 'Catalog must contain 163 Overseas players');
   assert.strictEqual(indianCount + overseasCount, expectedPlayerCount);
 
   const wkPlayers = players.filter((p) => p.role === 'Wicketkeeper Batter');

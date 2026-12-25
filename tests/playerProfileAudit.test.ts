@@ -82,7 +82,7 @@ function toTournamentRecord(profile: PlayerProfile): TournamentPlayerRecord {
 
 async function run() {
   console.log('1. Checking player catalogue structural invariants...');
-  assert.strictEqual(PLAYER_PROFILES.length, 525, 'Active player count must be 525');
+  assert.strictEqual(PLAYER_PROFILES.length, 530, 'Active player count must be 530');
   assert.strictEqual(SET_ORDER.length, 47, 'Auction set count must be 47');
   const al2Idx = SET_ORDER.indexOf('AL2');
   assert.ok(al2Idx !== -1 && SET_ORDER[al2Idx + 1] === 'WK2', 'WK2 must be placed immediately below AL2');
@@ -176,7 +176,9 @@ async function run() {
 
   const ferreira = PLAYER_BY_ID['cat_107'];
   assert.strictEqual(ferreira.name, 'Donovan Ferreira');
-  assert.strictEqual(ferreira.role, 'Batter');
+  assert.strictEqual(ferreira.role, 'Batting All-rounder');
+  assert.strictEqual(ferreira.battingStyle, 'Right-hand bat');
+  assert.strictEqual(ferreira.bowlingStyle, 'Right-arm offbreak');
 
   const jayantYadav = PLAYER_BY_ID['cat_111'];
   assert.strictEqual(jayantYadav.name, 'Jayant Yadav');
@@ -204,7 +206,7 @@ async function run() {
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_159']?.auctionSet, 'UAL1', 'Raj Angad Bawa must be in UAL1');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_238']?.auctionSet, 'Set 5', 'Mahipal Lomror must be in Set 5');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_239']?.auctionSet, 'Set 5', 'Prashant Veer must be in Set 5');
-  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_234']?.auctionSet, 'UAL1', 'Uday Saharan must be in UAL1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_234']?.auctionSet, 'UBA1', 'Uday Saharan must be in UBA1');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_229']?.auctionSet, 'UAL4', 'Abhinav Tejrana must be in UAL4');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_325']?.auctionSet, 'Set 5', 'Bailapudi Yeswanth must be in Set 5');
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_swapnil']?.auctionSet, 'USP2', 'Swapnil Singh must be in USP2');
@@ -278,10 +280,144 @@ async function run() {
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_ben_stokes']?.basePriceLakhs, 200);
   assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_ben_stokes']?.cappedStatus, 'Capped');
 
+  const mattShort = PLAYER_BY_ID['cat_275'];
+  assert.ok(mattShort, 'Matthew Short must exist');
+  assert.strictEqual(mattShort.role, 'Batting All-rounder');
+  assert.strictEqual(mattShort.battingStyle, 'Right-hand bat');
+  assert.strictEqual(mattShort.bowlingStyle, 'Right-arm offbreak');
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(mattShort)), true);
+  assert.strictEqual(isSpinBowlerProfile(toTournamentRecord(mattShort)), true);
+
+  const namanDhir = PLAYER_BY_ID['p_naman_dhir'];
+  assert.ok(namanDhir, 'Naman Dhir must exist');
+  assert.strictEqual(namanDhir.role, 'Batting All-rounder');
+  assert.strictEqual(namanDhir.battingStyle, 'Right-hand bat');
+  assert.strictEqual(namanDhir.bowlingStyle, 'Right-arm offbreak');
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(namanDhir)), true);
+  assert.strictEqual(isSpinBowlerProfile(toTournamentRecord(namanDhir)), true);
+
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_250']?.auctionSet, 'UWK2', 'Vansh Bedi must be in UWK2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_246']?.auctionSet, 'UWK2', 'Ruchit Ahir must be in UWK2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_315']?.auctionSet, 'UBA2', 'Ricky Bhui must be in UBA2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_313']?.auctionSet, 'UBA3', 'Rahul Buddhi must be in UBA3');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_146']?.auctionSet, 'UWK1', 'Kartik Sharma must be in UWK1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_anuj']?.auctionSet, 'UWK1', 'Anuj Rawat must be in UWK1');
+
+  const babaIndrajith = PLAYER_BY_ID['p_baba_indrajith'];
+  assert.ok(babaIndrajith, 'Baba Indrajith must exist');
+  assert.strictEqual(babaIndrajith.isOverseas, false);
+  assert.strictEqual(babaIndrajith.role, 'Wicketkeeper Batter');
+  assert.strictEqual(babaIndrajith.battingStyle, 'Right-hand bat');
+  assert.strictEqual(babaIndrajith.bowlingStyle, 'Right-arm legbreak');
+  assert.strictEqual(babaIndrajith.dateOfBirth, '1994-07-08');
+  assert.strictEqual(babaIndrajith.defaultBasePriceLakhs, 30);
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(babaIndrajith)), false);
+  assert.strictEqual(isEligibleWicketkeeper(toTournamentRecord(babaIndrajith)), true);
+  assert.deepStrictEqual(babaIndrajith.iplFranchiseHistory, ['KKR']);
+  assert.strictEqual(babaIndrajith.formatStats?.ipl?.batting.matches, 3);
+  assert.strictEqual(babaIndrajith.formatStats?.ipl?.batting.runs, 21);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_baba_indrajith']?.auctionSet, 'UWK2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_baba_indrajith']?.cappedStatus, 'Uncapped');
+
+  const dineshBana = PLAYER_BY_ID['p_dinesh_bana'];
+  assert.ok(dineshBana, 'Dinesh Bana must exist');
+  assert.strictEqual(dineshBana.isOverseas, false);
+  assert.strictEqual(dineshBana.role, 'Wicketkeeper Batter');
+  assert.strictEqual(dineshBana.battingStyle, 'Right-hand bat');
+  assert.strictEqual(dineshBana.bowlingStyle, 'Right-arm offbreak');
+  assert.strictEqual(dineshBana.dateOfBirth, '2004-12-15');
+  assert.strictEqual(dineshBana.defaultBasePriceLakhs, 30);
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(dineshBana)), false);
+  assert.strictEqual(isEligibleWicketkeeper(toTournamentRecord(dineshBana)), true);
+  assert.deepStrictEqual(dineshBana.iplFranchiseHistory, []);
+  assert.strictEqual(dineshBana.formatStats, null);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_dinesh_bana']?.auctionSet, 'UWK2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_dinesh_bana']?.cappedStatus, 'Uncapped');
+
+  const udaySaharan = PLAYER_BY_ID['cat_234'];
+  assert.ok(udaySaharan, 'Uday Saharan must exist');
+  assert.strictEqual(udaySaharan.role, 'Batter');
+  assert.strictEqual(udaySaharan.battingStyle, 'Right-hand bat');
+  assert.strictEqual(udaySaharan.bowlingStyle, 'Right-arm offbreak');
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(udaySaharan)), false);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_234']?.auctionSet, 'UBA1');
+
+  const omarzai = PLAYER_BY_ID['p_omarzai'];
+  assert.ok(omarzai, 'Azmatullah Omarzai must exist');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_omarzai']?.auctionSet, 'Set 4');
+
+  const deKock = PLAYER_BY_ID['p_de_kock'];
+  const deKockElig = SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_de_kock'];
+  assert.ok(deKock && deKockElig, 'Quinton de Kock must exist');
+  assert.strictEqual(computePlayerSalaryCapLakhs(deKock, deKockElig), 400, 'Quinton de Kock salary cap must be 400L (4 Cr)');
+  assert.strictEqual(computePlayerUrgentSalaryCapLakhs(deKock, deKockElig), 450, 'Quinton de Kock urgent salary cap must be 450L (4.5 Cr)');
+
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_090']?.auctionSet, 'FA1', 'Joshua Tongue must be in FA1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['cat_214']?.auctionSet, 'Set 3', 'Lungisani Ngidi must be in Set 3');
+
+  const yashvardhan = PLAYER_BY_ID['cat_317'];
+  assert.ok(yashvardhan, 'Yashvardhan Dalal must exist');
+  assert.strictEqual(yashvardhan.role, 'Wicketkeeper Batter');
+  assert.strictEqual(yashvardhan.battingStyle, 'Right-hand bat');
+  assert.strictEqual(yashvardhan.bowlingStyle, 'Right-arm offbreak');
+  assert.strictEqual(yashvardhan.dateOfBirth, '2005-07-20');
+  assert.strictEqual(yashvardhan.profileAuditStatus, 'VERIFIED');
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(yashvardhan)), false);
+  assert.strictEqual(isEligibleWicketkeeper(toTournamentRecord(yashvardhan)), true);
+
+  const basDeLeede = PLAYER_BY_ID['p_bas_de_leede'];
+  assert.ok(basDeLeede, 'Bas de Leede must exist');
+  assert.strictEqual(basDeLeede.isOverseas, true);
+  assert.strictEqual(basDeLeede.role, 'Batting All-rounder');
+  assert.strictEqual(basDeLeede.battingStyle, 'Right-hand bat');
+  assert.strictEqual(basDeLeede.bowlingStyle, 'Right-arm fast-medium');
+  assert.strictEqual(basDeLeede.dateOfBirth, '1999-11-15');
+  assert.strictEqual(basDeLeede.defaultBasePriceLakhs, 50);
+  assert.strictEqual(basDeLeede.formatStats?.t20?.batting.runs, 881);
+  assert.strictEqual(basDeLeede.formatStats?.odi?.bowling.wickets, 48);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_bas_de_leede']?.auctionSet, 'AL1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_bas_de_leede']?.cappedStatus, 'Capped');
+
+  const lorcanTucker = PLAYER_BY_ID['p_lorcan_tucker'];
+  assert.ok(lorcanTucker, 'Lorcan Tucker must exist');
+  assert.strictEqual(lorcanTucker.isOverseas, true);
+  assert.strictEqual(lorcanTucker.role, 'Wicketkeeper Batter');
+  assert.strictEqual(lorcanTucker.battingStyle, 'Right-hand bat');
+  assert.strictEqual(lorcanTucker.bowlingStyle, 'Does not bowl');
+  assert.strictEqual(lorcanTucker.dateOfBirth, '1996-09-10');
+  assert.strictEqual(lorcanTucker.defaultBasePriceLakhs, 50);
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(lorcanTucker)), false);
+  assert.strictEqual(isEligibleWicketkeeper(toTournamentRecord(lorcanTucker)), true);
+  assert.strictEqual(lorcanTucker.formatStats?.t20?.batting.runs, 1795);
+  assert.strictEqual(lorcanTucker.formatStats?.test?.batting.runs, 753);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_lorcan_tucker']?.auctionSet, 'WK1');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_lorcan_tucker']?.cappedStatus, 'Capped');
+
+  const gerhardErasmus = PLAYER_BY_ID['p_gerhard_erasmus'];
+  assert.ok(gerhardErasmus, 'Gerhard Erasmus must exist');
+  assert.strictEqual(gerhardErasmus.isOverseas, true);
+  assert.strictEqual(gerhardErasmus.role, 'Batting All-rounder');
+  assert.strictEqual(gerhardErasmus.battingStyle, 'Right-hand bat');
+  assert.strictEqual(gerhardErasmus.bowlingStyle, 'Right-arm offbreak');
+  assert.strictEqual(gerhardErasmus.dateOfBirth, '1995-04-11');
+  assert.strictEqual(gerhardErasmus.defaultBasePriceLakhs, 50);
+  assert.strictEqual(isEligibleBowler(toTournamentRecord(gerhardErasmus)), true);
+  assert.strictEqual(isSpinBowlerProfile(toTournamentRecord(gerhardErasmus)), true);
+  assert.strictEqual(gerhardErasmus.formatStats?.t20?.bowling.wickets, 70);
+  assert.strictEqual(gerhardErasmus.formatStats?.odi?.batting.runs, 3033);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_gerhard_erasmus']?.auctionSet, 'AL2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION['p_gerhard_erasmus']?.cappedStatus, 'Capped');
+
+  const nathanSmith = PLAYER_PROFILES.find((p) => p.name === 'Nathan Smith')!;
+  assert.ok(nathanSmith, 'Nathan Smith must exist');
+  assert.strictEqual(nathanSmith.defaultBasePriceLakhs, 100);
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[nathanSmith.id]?.auctionSet, 'AL2');
+  assert.strictEqual(SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[nathanSmith.id]?.basePriceLakhs, 100);
+
   const indianCount = PLAYER_PROFILES.filter((p) => !p.isOverseas).length;
   const overseasCount = PLAYER_PROFILES.filter((p) => p.isOverseas).length;
-  assert.strictEqual(indianCount, 365, 'Indian player count must be 365');
-  assert.strictEqual(overseasCount, 160, 'Overseas player count must be 160');
+  assert.strictEqual(indianCount, 367, 'Indian player count must be 367');
+  assert.strictEqual(overseasCount, 163, 'Overseas player count must be 163');
 
   const ids = new Set<string>();
   const names = new Set<string>();
@@ -344,7 +480,15 @@ async function run() {
   assert.strictEqual(isSpinBowlerProfile(toTournamentRecord(vipraj)), true);
   assert.ok(vipraj.attributes.spinBowling > vipraj.attributes.paceBowling);
 
-  console.log('3. Auditing global role-attribute alignment across all 525 players...');
+  const akeal = PLAYER_BY_ID['cat_085'];
+  assert.strictEqual(akeal.name, 'Akeal Hosein');
+  assert.strictEqual(akeal.role, 'Bowling All-rounder');
+  assert.strictEqual(akeal.battingStyle, 'Left-hand bat');
+  assert.strictEqual(akeal.bowlingStyle, 'Slow left-arm orthodox');
+  assert.strictEqual(isSpinBowlerProfile(toTournamentRecord(akeal)), true);
+  assert.ok(akeal.attributes.spinBowling > akeal.attributes.paceBowling);
+
+  console.log('3. Auditing global role-attribute alignment across all 530 players...');
   for (const p of PLAYER_PROFILES) {
     const rec = toTournamentRecord(p);
     if (p.role === 'Spin Bowler') {
@@ -395,7 +539,7 @@ async function run() {
       assert.strictEqual(p.formatStats, null, `Flagged player ${p.name} must not invent stats`);
     }
   }
-  assert.deepStrictEqual(auditCounts, { VERIFIED: 510, PARTIAL: 3, REVIEW_REQUIRED: 12 });
+  assert.deepStrictEqual(auditCounts, { VERIFIED: 516, PARTIAL: 2, REVIEW_REQUIRED: 12 });
 
   // Dynamic DOB & Age precision check
   assert.strictEqual(calculateAgeFromDob('1988-11-05', new Date('2026-11-04T00:00:00Z')), 37);

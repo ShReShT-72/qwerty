@@ -42,11 +42,9 @@ function normalizePlayerKey(name: string): string {
 }
 
 const SET_3_HIGH_TIER_NAMES = new Set([
-  'ashutosh sharma',
   'ayush mhatre',
   'prabhsimran singh',
-  'priyansh arya',
-  'shashank singh'
+  'priyansh arya'
 ]);
 
 const SET_3_LOW_LIMIT_NAMES = new Set([
@@ -203,6 +201,9 @@ function getSetValuationPolicy(
   }
 
   if (set === 'Set 2') {
+    if (norm === 'quinton de kock') {
+      return { mode: 'SET_RANGE', minLakhs: 250, maxLakhs: 400, urgentMaxLakhs: 450 };
+    }
     if (norm === 'gurnoor brar') {
       return { mode: 'SET_RANGE', minLakhs: 250, maxLakhs: 400, urgentMaxLakhs: 450 };
     }
@@ -222,6 +223,9 @@ function getSetValuationPolicy(
   }
 
   if (set === 'Set 3') {
+    if (norm === 'ashutosh sharma' || norm === 'shashank singh') {
+      return { mode: 'SET_RANGE', minLakhs: 500, maxLakhs: 800, urgentMaxLakhs: 850 };
+    }
     if (SET_3_HIGH_TIER_NAMES.has(norm)) {
       return { mode: 'SET_RANGE', minLakhs: 1000, maxLakhs: 1300, urgentMaxLakhs: 1350 };
     }
