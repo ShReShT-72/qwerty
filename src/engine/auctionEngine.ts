@@ -106,6 +106,7 @@ const STARTERS_SETS = new Set([
   'Set 3',
   'Set 4',
   'Set 5',
+  'Set 6',
   'BA1',
   'AL1',
   'WK1',
@@ -298,7 +299,8 @@ interface OrderedSetSegment {
 
 export function getSetCategoryLabel(setName: AuctionSet): string {
   if (setName === 'Marquee Set 1') return 'Marquee Players';
-  if (/^Set [1-5]$/.test(setName)) {
+  if (/^Set [1-6]$/.test(setName)) {
+    if (setName === 'Set 6') return 'Capped Indian Utility Pool';
     return setName === 'Set 5' || setName === 'Set 4'
       ? 'Emerging & Utility All-Phase Pool'
       : 'Core Capped All-Phase Pool';

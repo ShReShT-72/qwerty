@@ -321,7 +321,7 @@ export const PLAYER_CAREER_ENRICHMENT: Record<string, PlayerCareerEnrichmentReco
   "cat_310": {"dateOfBirth":"2001-10-06","formatStats":null,"iplFranchiseHistory":[],"iplFranchiseStints":[],"profileAuditStatus":"VERIFIED"},
   "cat_311": {"dateOfBirth":"1997-02-17","formatStats":null,"iplFranchiseHistory":[],"iplFranchiseStints":[],"profileAuditStatus":"VERIFIED"},
   "cat_312": {"dateOfBirth":"2002-10-09","formatStats":{"ipl":{"batting":{"matches":1,"innings":1,"runs":0,"highestScore":"0","battingAvg":0,"strikeRate":0,"centuries":0,"halfCenturies":0,"fours":0,"sixes":0},"bowling":{"matches":1,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}},"t20":null,"odi":null,"test":null},"iplFranchiseHistory":["RR"],"iplFranchiseStints":[{"franchiseCode":"RR","franchiseName":"Rajasthan Royals","seasons":[2025],"matches":1}],"profileAuditStatus":"VERIFIED"},
-  "cat_313": {"dateOfBirth":"1997-09-20","formatStats":null,"iplFranchiseHistory":[],"iplFranchiseStints":[],"profileAuditStatus":"VERIFIED"},
+  "cat_313": {"dateOfBirth":"1997-09-20","formatStats":null,"iplFranchiseHistory":["MI"],"iplFranchiseStints":[{"franchiseCode":"MI","franchiseName":"Mumbai Indians","seasons":[2022],"matches":0}],"profileAuditStatus":"VERIFIED"},
   "cat_314": {"dateOfBirth":"2001-05-25","formatStats":{"ipl":{"batting":{"matches":1,"innings":1,"runs":4,"highestScore":"4","battingAvg":4,"strikeRate":200,"centuries":0,"halfCenturies":0,"fours":1,"sixes":0},"bowling":{"matches":1,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}},"t20":null,"odi":null,"test":null},"iplFranchiseHistory":["RR"],"iplFranchiseStints":[{"franchiseCode":"RR","franchiseName":"Rajasthan Royals","seasons":[2026],"matches":1,"isCurrent":true}],"profileAuditStatus":"VERIFIED"},
   "cat_315": {"dateOfBirth":"1996-09-29","formatStats":{"ipl":{"batting":{"matches":4,"innings":4,"runs":10,"highestScore":"7","battingAvg":2.5,"strikeRate":38.47,"centuries":0,"halfCenturies":0,"fours":0,"sixes":0},"bowling":{"matches":4,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}},"t20":null,"odi":null,"test":null},"iplFranchiseHistory":["SRH","DC"],"iplFranchiseStints":[{"franchiseCode":"SRH","franchiseName":"Sunrisers Hyderabad","seasons":[2018,2019],"matches":2},{"franchiseCode":"DC","franchiseName":"Delhi Capitals","seasons":[2024],"matches":2}],"profileAuditStatus":"VERIFIED"},
   "cat_316": {"dateOfBirth":"2000-05-27","formatStats":{"ipl":{"batting":{"matches":3,"innings":3,"runs":18,"highestScore":"9","battingAvg":6,"strikeRate":120,"centuries":0,"halfCenturies":0,"fours":1,"sixes":1},"bowling":{"matches":3,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}},"t20":null,"odi":null,"test":null},"iplFranchiseHistory":["RCB"],"iplFranchiseStints":[{"franchiseCode":"RCB","franchiseName":"Royal Challengers Bengaluru","seasons":[2024],"matches":3}],"profileAuditStatus":"VERIFIED"},
@@ -712,6 +712,154 @@ export const PLAYER_CAREER_ENRICHMENT: Record<string, PlayerCareerEnrichmentReco
       "odi": {
         "batting": {"matches":90,"innings":87,"runs":3033,"highestScore":"156","battingAvg":38.88,"strikeRate":80.6,"centuries":3,"halfCenturies":23,"fours":241,"sixes":71},
         "bowling": {"matches":90,"innings":69,"wickets":66,"bowlingAvg":27.17,"economy":4.79,"bowlingStrikeRate":34.2,"bestBowling":"5/28","fiveWickets":2}
+      },
+      "test": null
+    },
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_aaron_hardie": {
+    "dateOfBirth": "1999-01-07",
+    "formatStats": {
+      "ipl": null,
+      "t20": {
+        "batting": {"matches":18,"innings":11,"runs":180,"highestScore":"28*","battingAvg":22.5,"strikeRate":126.76,"centuries":0,"halfCenturies":0,"fours":19,"sixes":5},
+        "bowling": {"matches":18,"innings":15,"wickets":15,"bowlingAvg":26,"economy":8.67,"bowlingStrikeRate":18,"bestBowling":"3/21","fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":15,"innings":12,"runs":180,"highestScore":"44","battingAvg":15,"strikeRate":80,"centuries":0,"halfCenturies":0,"fours":16,"sixes":2},
+        "bowling": {"matches":15,"innings":13,"wickets":10,"bowlingAvg":39.2,"economy":5.52,"bowlingStrikeRate":42.6,"bestBowling":"2/13","fiveWickets":0}
+      },
+      "test": null
+    },
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_mustafizur_rahman": {
+    "dateOfBirth": "1995-09-06",
+    "formatStats": {
+      "ipl": {
+        "batting": {"matches":60,"innings":10,"runs":13,"highestScore":"8*","battingAvg":6.5,"strikeRate":54.17,"centuries":0,"halfCenturies":0,"fours":1,"sixes":1},
+        "bowling": {"matches":60,"innings":60,"wickets":65,"bowlingAvg":28.45,"economy":8.13,"bowlingStrikeRate":20.98,"bestBowling":"4/29","fiveWickets":0}
+      },
+      "t20": {
+        "batting": {"matches":130,"innings":39,"runs":122,"highestScore":"15","battingAvg":5.81,"strikeRate":78.71,"centuries":0,"halfCenturies":0,"fours":6,"sixes":6},
+        "bowling": {"matches":130,"innings":129,"wickets":163,"bowlingAvg":21.15,"economy":7.38,"bowlingStrikeRate":17.19,"bestBowling":"6/10","fiveWickets":2}
+      },
+      "odi": {
+        "batting": {"matches":126,"innings":64,"runs":190,"highestScore":"20","battingAvg":7.04,"strikeRate":50,"centuries":0,"halfCenturies":0,"fours":19,"sixes":2},
+        "bowling": {"matches":126,"innings":124,"wickets":194,"bowlingAvg":26.56,"economy":5.15,"bowlingStrikeRate":30.95,"bestBowling":"6/43","fiveWickets":6}
+      },
+      "test": {
+        "batting": {"matches":15,"innings":22,"runs":66,"highestScore":"16","battingAvg":4.4,"strikeRate":40.74,"centuries":0,"halfCenturies":0,"fours":3,"sixes":5},
+        "bowling": {"matches":15,"innings":25,"wickets":31,"bowlingAvg":36.74,"economy":3.19,"bowlingStrikeRate":69.19,"bestBowling":"4/37","fiveWickets":0}
+      }
+    },
+    "iplFranchiseHistory": ["SRH", "MI", "RR", "DC", "CSK", "KKR"],
+    "iplFranchiseStints": [
+      {"franchiseCode":"SRH","franchiseName":"Sunrisers Hyderabad","seasons":[2016,2017],"matches":17},
+      {"franchiseCode":"MI","franchiseName":"Mumbai Indians","seasons":[2018],"matches":7},
+      {"franchiseCode":"RR","franchiseName":"Rajasthan Royals","seasons":[2021],"matches":14},
+      {"franchiseCode":"DC","franchiseName":"Delhi Capitals","seasons":[2022,2023],"matches":10},
+      {"franchiseCode":"CSK","franchiseName":"Chennai Super Kings","seasons":[2024],"matches":9},
+      {"franchiseCode":"DC","franchiseName":"Delhi Capitals","seasons":[2025],"matches":3},
+      {"franchiseCode":"KKR","franchiseName":"Kolkata Knight Riders","seasons":[2026],"matches":0,"isCurrent":true}
+    ],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_taskin_ahmed": {
+    "dateOfBirth": "1995-04-03",
+    "formatStats": {
+      "ipl": null,
+      "t20": {
+        "batting": {"matches":91,"innings":41,"runs":229,"highestScore":"31","battingAvg":9.95,"strikeRate":100.44,"centuries":0,"halfCenturies":0,"fours":18,"sixes":8},
+        "bowling": {"matches":91,"innings":88,"wickets":106,"bowlingAvg":23.84,"economy":7.86,"bowlingStrikeRate":17.96,"bestBowling":"4/16","fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":98,"innings":56,"runs":307,"highestScore":"21","battingAvg":7.67,"strikeRate":62.15,"centuries":0,"halfCenturies":0,"fours":20,"sixes":9},
+        "bowling": {"matches":98,"innings":94,"wickets":143,"bowlingAvg":28.98,"economy":5.35,"bowlingStrikeRate":32.13,"bestBowling":"5/28","fiveWickets":2}
+      },
+      "test": {
+        "batting": {"matches":24,"innings":41,"runs":379,"highestScore":"75","battingAvg":11.14,"strikeRate":51.71,"centuries":0,"halfCenturies":1,"fours":38,"sixes":6},
+        "bowling": {"matches":24,"innings":41,"wickets":64,"bowlingAvg":41.21,"economy":3.74,"bowlingStrikeRate":63.69,"bestBowling":"8/140","fiveWickets":1}
+      }
+    },
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_keemo_paul": {
+    "dateOfBirth": "1998-02-21",
+    "formatStats": {
+      "ipl": {
+        "batting": {"matches":8,"innings":6,"runs":18,"highestScore":"7","battingAvg":3.6,"strikeRate":75,"centuries":0,"halfCenturies":0,"fours":1,"sixes":1},
+        "bowling": {"matches":8,"innings":8,"wickets":9,"bowlingAvg":26.33,"economy":8.72,"bowlingStrikeRate":18.11,"bestBowling":"3/17","fiveWickets":0}
+      },
+      "t20": {
+        "batting": {"matches":26,"innings":17,"runs":197,"highestScore":"29","battingAvg":19.7,"strikeRate":114.53,"centuries":0,"halfCenturies":0,"fours":10,"sixes":11},
+        "bowling": {"matches":26,"innings":26,"wickets":33,"bowlingAvg":24.64,"economy":9.34,"bowlingStrikeRate":15.82,"bestBowling":"5/15","fiveWickets":2}
+      },
+      "odi": {
+        "batting": {"matches":33,"innings":25,"runs":371,"highestScore":"46","battingAvg":20.61,"strikeRate":97.12,"centuries":0,"halfCenturies":0,"fours":31,"sixes":11},
+        "bowling": {"matches":33,"innings":32,"wickets":36,"bowlingAvg":37.89,"economy":6.15,"bowlingStrikeRate":36.97,"bestBowling":"3/34","fiveWickets":0}
+      },
+      "test": {
+        "batting": {"matches":3,"innings":6,"runs":96,"highestScore":"47","battingAvg":16,"strikeRate":81.36,"centuries":0,"halfCenturies":0,"fours":15,"sixes":4},
+        "bowling": {"matches":3,"innings":5,"wickets":6,"bowlingAvg":31.5,"economy":3.32,"bowlingStrikeRate":57,"bestBowling":"2/25","fiveWickets":0}
+      }
+    },
+    "iplFranchiseHistory": ["DC"],
+    "iplFranchiseStints": [
+      {"franchiseCode":"DC","franchiseName":"Delhi Capitals","seasons":[2019],"matches":8}
+    ],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_mahli_beardman": {
+    "dateOfBirth": "2005-08-30",
+    "formatStats": {
+      "ipl": null,
+      "t20": {
+        "batting": {"matches":1,"innings":0,"runs":null,"highestScore":null,"battingAvg":null,"strikeRate":null,"centuries":null,"halfCenturies":null,"fours":null,"sixes":null},
+        "bowling": {"matches":1,"innings":1,"wickets":2,"bowlingAvg":16.5,"economy":8.25,"bowlingStrikeRate":12,"bestBowling":"2/33","fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":2,"innings":1,"runs":13,"highestScore":"13*","battingAvg":null,"strikeRate":44.8,"centuries":0,"halfCenturies":0,"fours":1,"sixes":0},
+        "bowling": {"matches":2,"innings":2,"wickets":6,"bowlingAvg":13,"economy":4.98,"bowlingStrikeRate":15.66,"bestBowling":"6/24","fiveWickets":1}
+      },
+      "test": null
+    },
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_jordan_hermann": {
+    "dateOfBirth": "2001-12-04",
+    "formatStats": {
+      "ipl": null,
+      "t20": {
+        "batting": {"matches":9,"innings":7,"runs":205,"highestScore":"82","battingAvg":34.17,"strikeRate":158.91,"centuries":0,"halfCenturies":2,"fours":21,"sixes":9},
+        "bowling": {"matches":9,"innings":1,"wickets":0,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":5,"innings":5,"runs":270,"highestScore":"150","battingAvg":54,"strikeRate":120,"centuries":1,"halfCenturies":1,"fours":37,"sixes":4},
+        "bowling": {"matches":5,"innings":0,"wickets":null,"bowlingAvg":null,"economy":null,"bowlingStrikeRate":null,"bestBowling":null,"fiveWickets":null}
+      },
+      "test": null
+    },
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_lance_morris": {
+    "dateOfBirth": "1998-03-28",
+    "formatStats": {
+      "ipl": null,
+      "t20": null,
+      "odi": {
+        "batting": {"matches":3,"innings":1,"runs":0,"highestScore":"0*","battingAvg":null,"strikeRate":0,"centuries":0,"halfCenturies":0,"fours":0,"sixes":0},
+        "bowling": {"matches":3,"innings":3,"wickets":4,"bowlingAvg":24,"economy":4.68,"bowlingStrikeRate":30.75,"bestBowling":"2/13","fiveWickets":0}
       },
       "test": null
     },

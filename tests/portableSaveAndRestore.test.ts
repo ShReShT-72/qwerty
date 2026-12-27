@@ -1200,7 +1200,13 @@ async function main(): Promise<void> {
           'p_dinesh_bana',
           'p_bas_de_leede',
           'p_lorcan_tucker',
-          'p_gerhard_erasmus'
+          'p_gerhard_erasmus',
+          'p_aaron_hardie',
+          'p_mustafizur_rahman',
+          'p_taskin_ahmed',
+          'p_keemo_paul',
+          'p_mahli_beardman',
+          'p_jordan_hermann'
         ];
         const futureIdSet = new Set(futureIds);
         for (const futureId of futureIds) {

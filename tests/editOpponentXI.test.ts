@@ -376,7 +376,7 @@ async function main(): Promise<void> {
     const simAuc = await reqJson<{ state: any }>(
       srv.baseUrl,
       `/api/auctions/${aucId}/accelerate`,
-      { method: 'POST', body: JSON.stringify({ mode: 'SIMULATE_ALL' }) }
+      { method: 'POST', body: JSON.stringify({ mode: 'REST_OF_AUCTION' }) }
     );
     assert.strictEqual(simAuc.status, 200);
 

@@ -504,7 +504,7 @@ async function runTests(): Promise<void> {
 
     const accelRes = await reqJson(server.baseUrl, `/api/auctions/${aucId}/accelerate`, {
       method: 'POST',
-      body: JSON.stringify({ mode: 'SIMULATE_ALL' })
+      body: JSON.stringify({ mode: 'REST_OF_AUCTION' })
     });
     assert.strictEqual(accelRes.status, 200);
 

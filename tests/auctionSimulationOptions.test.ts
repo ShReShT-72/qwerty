@@ -159,7 +159,7 @@ function advanceEngineToTargetSet(
 async function testEngineScenarios(): Promise<void> {
   console.log('1) Verifying engine scenarios: final set, paused mid-set, and full auction integrity...');
   const totalSets = SET_ORDER.length;
-  assert.strictEqual(totalSets, 47);
+  assert.strictEqual(totalSets, 48);
 
   // Scenario 6a: Only final set (Set 47: UAL10) remains — starting at Set 47 Lot 1
   {

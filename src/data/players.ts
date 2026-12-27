@@ -2781,6 +2781,7 @@ const KNOWN_PARTIAL_AVAILABILITY = new Set([
   'olly stone',
   'saqib mahmood',
   'william orourke',
+  "william o'rourke",
   'steve smith',
   'jhye richardson',
   'mustafizur rahman',
@@ -3792,6 +3793,12 @@ if (al2Index !== -1 && !SET_ORDER.includes('WK2')) {
   SET_ORDER.splice(al2Index + 1, 0, 'WK2');
 }
 
+// Ensure Set 6 is in SET_ORDER immediately before UBA2
+const uba2Index = SET_ORDER.indexOf('UBA2');
+if (uba2Index !== -1 && !SET_ORDER.includes('Set 6')) {
+  SET_ORDER.splice(uba2Index, 0, 'Set 6');
+}
+
 const wk2TargetNames = new Set([
   'devon conway',
   'matthew breetzke',
@@ -4033,12 +4040,23 @@ for (const profile of BUILT_PROFILES) {
         : `₹${profile.defaultBasePriceLakhs} L`
     } base.`;
   } else if (norm === 'rahul buddhi' && MEGA_ELIGIBILITY[profile.id]) {
-    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UBA3';
-    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UBA3 at ${
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UAL4';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UAL4 at ${
       profile.defaultBasePriceLakhs >= 100
         ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
         : `₹${profile.defaultBasePriceLakhs} L`
     } base.`;
+    profile.recentPerformance =
+      'Hyderabad left-handed middle-order batter / right-arm off-break bowler (SMAT: 19M, 336R, SR 128.24) · IPL squad member: MI (2022).';
+  } else if (norm === 'kunal chandela' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UAL4';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UAL4 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+    profile.recentPerformance =
+      'Uttarakhand (ex-Delhi) right-handed middle-order batter / part-time right-arm medium (T20: 33M, 890R, Avg 30.69, SR 134.85, 6x50; FC: 52M, 2,929R).';
   } else if ((norm === 'kartik sharma' || norm === 'anuj rawat') && MEGA_ELIGIBILITY[profile.id]) {
     MEGA_ELIGIBILITY[profile.id].auctionSet = 'UWK1';
     MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UWK1 at ${
@@ -4054,6 +4072,14 @@ for (const profile of BUILT_PROFILES) {
         : `₹${profile.defaultBasePriceLakhs} L`
     } base.`;
   } else if (norm === 'joshua tongue' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'FA2';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in FA2 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'william orourke' && MEGA_ELIGIBILITY[profile.id]) {
+    profile.name = "William O'Rourke";
     MEGA_ELIGIBILITY[profile.id].auctionSet = 'FA1';
     MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in FA1 at ${
       profile.defaultBasePriceLakhs >= 100
@@ -4066,6 +4092,154 @@ for (const profile of BUILT_PROFILES) {
       profile.defaultBasePriceLakhs >= 100
         ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
         : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'fazalhaq farooqi' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'FA3';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in FA3 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if ((norm === 'brydon carse' || norm === 'sean abbott') && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'FA4';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in FA4 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'prince yadav' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'Set 1';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in Set 1 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'auqib dar' && MEGA_ELIGIBILITY[profile.id]) {
+    profile.name = 'Auqib Nabi';
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'Set 2';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in Set 2 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'sushant mishra' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UFA2';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UFA2 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'onkar tarmale' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UFA1';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UFA1 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'hritik shokeen' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UAL1';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UAL1 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'rajvardhan hangargekar' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UAL3';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UAL3 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'khilan patel' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UAL1';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UAL1 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'sanvir singh' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UAL6';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UAL6 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (
+    (norm === 'vihaan malhotra' || norm === 'kanishk chouhan' || norm === 'krish bhagat') &&
+    MEGA_ELIGIBILITY[profile.id]
+  ) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UAL1';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in UAL1 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if (norm === 'kartik chadha' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'USP1';
+    MEGA_ELIGIBILITY[profile.id].basePriceLakhs = 30;
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = 'Listed in USP1 at ₹30 L base.';
+  } else if (norm === 'saqib mahmood' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'FA5';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in FA5 at ${
+      profile.defaultBasePriceLakhs >= 100
+        ? `₹${(profile.defaultBasePriceLakhs / 100).toFixed(2)} Cr`
+        : `₹${profile.defaultBasePriceLakhs} L`
+    } base.`;
+  } else if ((norm === 'manan vohra' || norm === 'salman nizar') && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UBA1';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = 'Listed in UBA1 at ₹30 L base.';
+    if (norm === 'salman nizar') {
+      profile.recentPerformance =
+        'Kerala left-handed middle-order batter (domestic debut 2015) · UBA1 pool evaluation driven by form & availability rating.';
+    }
+  } else if (
+    (norm === 'anmolpreet singh' ||
+      norm === 'harnoor pannu' ||
+      norm === 'aarya desai' ||
+      norm === 'pyla avinash') &&
+    MEGA_ELIGIBILITY[profile.id]
+  ) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UBA2';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = 'Listed in UBA2 at ₹30 L base.';
+  } else if (norm === 'tushar raheja' && MEGA_ELIGIBILITY[profile.id]) {
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'UWK2';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = 'Listed in UWK2 at ₹30 L base.';
+  }
+}
+
+// Dedicated Set 6 pass (runs after earlier per-player set overrides so Navdeep Saini, Shivam Mavi, etc. are not shadowed).
+const SET_6_TARGET_IDS = new Set([
+  'cat_183', // Karun Nair
+  'cat_185', // Prithvi Shaw
+  'cat_191', // Deepak Hooda
+  'cat_344', // Navdeep Saini
+  'p_natarajan', // T. Natarajan
+  'p_rahul_chahar', // Rahul Chahar
+  'cat_263', // Mayank Agarwal (renamed from Mayank Agarawal)
+  'p_tripathi', // Rahul Tripathi
+  'cat_280', // Chetan Sakariya
+  'p_harshal', // Harshal Patel
+  'cat_285', // Kuldeep Sen
+  'cat_217', // Shivam Mavi
+  'cat_399', // Sandeep Warrier
+  'p_nitish_rana' // Nitish Rana
+]);
+for (const profile of BUILT_PROFILES) {
+  if (profile.id === 'cat_263') {
+    profile.name = 'Mayank Agarwal';
+  }
+  if (SET_6_TARGET_IDS.has(profile.id) && MEGA_ELIGIBILITY[profile.id]) {
+    let baseLakhs = MEGA_ELIGIBILITY[profile.id].basePriceLakhs;
+    if (baseLakhs === 75) {
+      baseLakhs = 50;
+      profile.defaultBasePriceLakhs = 50;
+      MEGA_ELIGIBILITY[profile.id].basePriceLakhs = 50;
+    }
+    MEGA_ELIGIBILITY[profile.id].auctionSet = 'Set 6';
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in Set 6 at ${
+      baseLakhs >= 100
+        ? `₹${(baseLakhs / 100).toFixed(2)} Cr`
+        : `₹${baseLakhs} L`
     } base.`;
   }
 }
@@ -4123,6 +4297,338 @@ if (!seenIds.has('p_sdnv_prasad')) {
     basePriceLakhs: 30,
     priorFranchise: null,
     eligibilityNote: 'Listed in UWK1 at ₹30 L base.'
+  };
+}
+
+const ADDED_DOMESTIC_BATCH_PLAYERS: Array<{
+  id: string;
+  name: string;
+  dob: string;
+  auctionSet: AuctionSet;
+  role: PlayingRole;
+  tacticalTags: PlayerProfile['tacticalTags'];
+  battingStyle: string;
+  bowlingStyle: string;
+  iplFranchiseHistory?: FranchiseCode[];
+  iplFranchiseStints?: PlayerProfile['iplFranchiseStints'];
+  attributes: PlayerProfile['attributes'];
+  lastYearForm: number;
+  recentPerformance: string;
+}> = [
+  {
+    id: 'p_deepesh_devendran',
+    name: 'Deepesh Devendran',
+    dob: '2008-01-04',
+    auctionSet: 'UFA2',
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    lastYearForm: 74,
+    recentPerformance: 'India U-19 and Tamil Nadu right-arm fast-medium bowler.',
+    attributes: {
+      powerHitting: 24,
+      anchoring: 18,
+      finishing: 24,
+      paceBowling: 74,
+      spinBowling: 5,
+      deathBowling: 66,
+      fielding: 75,
+      experience: 60,
+      consistency: 68,
+      recentForm: 74
+    }
+  },
+  {
+    id: 'p_arzan_nagwaswalla',
+    name: 'Arzan Nagwaswalla',
+    dob: '1997-10-17',
+    auctionSet: 'UFA2',
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Swing Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Left-arm fast-medium',
+    lastYearForm: 74,
+    recentPerformance: 'Gujarat and India A left-arm fast-medium domestic pacer.',
+    attributes: {
+      powerHitting: 24,
+      anchoring: 18,
+      finishing: 24,
+      paceBowling: 75,
+      spinBowling: 5,
+      deathBowling: 66,
+      fielding: 75,
+      experience: 72,
+      consistency: 72,
+      recentForm: 74
+    }
+  },
+  {
+    id: 'p_yash_rathod',
+    name: 'Yash Rathod',
+    dob: '2000-05-16',
+    auctionSet: 'UBA1',
+    role: 'Batter',
+    tacticalTags: ['Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Slow left-arm orthodox',
+    lastYearForm: 76,
+    recentPerformance: 'Vidarbha and India A left-handed middle-order batter.',
+    attributes: {
+      powerHitting: 74,
+      anchoring: 76,
+      finishing: 66,
+      paceBowling: 5,
+      spinBowling: 12,
+      deathBowling: 5,
+      fielding: 76,
+      experience: 68,
+      consistency: 74,
+      recentForm: 76
+    }
+  },
+  {
+    id: 'p_shaik_rasheed',
+    name: 'Shaik Rasheed',
+    dob: '2004-09-24',
+    auctionSet: 'UBA1',
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Top Order'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    iplFranchiseHistory: ['CSK'],
+    iplFranchiseStints: [
+      {
+        franchiseCode: 'CSK',
+        franchiseName: 'Chennai Super Kings',
+        seasons: [2025],
+        matches: 5,
+        isCurrent: true
+      }
+    ],
+    lastYearForm: 74,
+    recentPerformance: 'Andhra and U-19 World Cup winning top-order batter with CSK IPL appearances.',
+    attributes: {
+      powerHitting: 72,
+      anchoring: 75,
+      finishing: 62,
+      paceBowling: 5,
+      spinBowling: 12,
+      deathBowling: 5,
+      fielding: 78,
+      experience: 64,
+      consistency: 71,
+      recentForm: 74
+    }
+  },
+  {
+    id: 'p_aaryavir_sehwag',
+    name: 'Aaryavir Sehwag',
+    dob: '2007-10-19',
+    auctionSet: 'UBA1',
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Top Order'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    lastYearForm: 72,
+    recentPerformance: 'Delhi and India U-19 right-handed opening batter.',
+    attributes: {
+      powerHitting: 74,
+      anchoring: 68,
+      finishing: 60,
+      paceBowling: 5,
+      spinBowling: 10,
+      deathBowling: 5,
+      fielding: 76,
+      experience: 58,
+      consistency: 66,
+      recentForm: 72
+    }
+  },
+  {
+    id: 'p_mohit_ulva',
+    name: 'Mohit Ulva',
+    dob: '2007-11-30',
+    auctionSet: 'UAL3',
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Middle Order', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    lastYearForm: 74,
+    recentPerformance: 'Saurashtra and India U-19 right-arm medium-fast bowling all-rounder.',
+    attributes: {
+      powerHitting: 70,
+      anchoring: 62,
+      finishing: 48,
+      paceBowling: 67,
+      spinBowling: 5,
+      deathBowling: 54,
+      fielding: 75,
+      experience: 60,
+      consistency: 68,
+      recentForm: 74
+    }
+  },
+  {
+    id: 'p_aryan_juyal',
+    name: 'Aryan Juyal',
+    dob: '2001-11-11',
+    auctionSet: 'UWK1',
+    role: 'Wicketkeeper Batter',
+    tacticalTags: ['Opener', 'Top Order'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Does not bowl',
+    iplFranchiseHistory: ['MI', 'LSG'],
+    iplFranchiseStints: [
+      {
+        franchiseCode: 'MI',
+        franchiseName: 'Mumbai Indians',
+        seasons: [2022],
+        matches: 0
+      },
+      {
+        franchiseCode: 'LSG',
+        franchiseName: 'Lucknow Super Giants',
+        seasons: [2025, 2026],
+        matches: 0,
+        isCurrent: true
+      }
+    ],
+    lastYearForm: 78,
+    recentPerformance:
+      'Uttar Pradesh wicketkeeper-batter (T20: 30M, 706R, Avg 30.70, SR 130.98, 6x50; List A Avg 51.36; FC Avg 45.77) · IPL squad member: MI (2022), LSG (2025–26).',
+    attributes: {
+      powerHitting: 76,
+      anchoring: 78,
+      finishing: 66,
+      paceBowling: 5,
+      spinBowling: 5,
+      deathBowling: 5,
+      fielding: 82,
+      experience: 72,
+      consistency: 74,
+      recentForm: 78
+    }
+  },
+  {
+    id: 'p_nikin_jose',
+    name: 'Nikin Jose',
+    dob: '2000-08-21',
+    auctionSet: 'UBA3',
+    role: 'Batter',
+    tacticalTags: ['Top Order', 'Middle Order'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    lastYearForm: 75,
+    recentPerformance:
+      'Karnataka and India A right-handed top/middle-order batter (FC: 25M, 1,094R, Avg 33.15; List A: 31M, 996R, Avg 41.50; Maharaja T20 2026: 358R, Avg 35.80, SR 145.53).',
+    attributes: {
+      powerHitting: 72,
+      anchoring: 77,
+      finishing: 64,
+      paceBowling: 5,
+      spinBowling: 18,
+      deathBowling: 5,
+      fielding: 78,
+      experience: 72,
+      consistency: 75,
+      recentForm: 75
+    }
+  },
+  {
+    id: 'p_balasubramaniam_sachin',
+    name: 'Balasubramaniam Sachin',
+    dob: '2003-08-30',
+    auctionSet: 'UBA3',
+    role: 'Batter',
+    tacticalTags: ['Top Order', 'Middle Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    lastYearForm: 76,
+    recentPerformance:
+      'Tamil Nadu and Lyca Kovai Kings (TNPL) left-handed top/middle-order batter (TNPL 2026: 9M, 428R, Avg 53.50, SR 161.50; SMAT Avg 40.83, SR 144.12).',
+    attributes: {
+      powerHitting: 76,
+      anchoring: 76,
+      finishing: 66,
+      paceBowling: 5,
+      spinBowling: 12,
+      deathBowling: 5,
+      fielding: 77,
+      experience: 68,
+      consistency: 74,
+      recentForm: 76
+    }
+  },
+  {
+    id: 'p_karthik_b_nair',
+    name: 'Karthik B Nair',
+    dob: '1996-08-04',
+    auctionSet: 'USP2',
+    role: 'Spin Bowler',
+    tacticalTags: ['Wrist Spin'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm legbreak',
+    lastYearForm: 74,
+    recentPerformance:
+      'Kerala right-arm leg-break bowler (SMAT: 10M, 13W, Avg 25.08, Econ 8.43; KCL Kochi Blue Tigers: 10M, 10W, BBI 3/21).',
+    attributes: {
+      powerHitting: 38,
+      anchoring: 28,
+      finishing: 36,
+      paceBowling: 5,
+      spinBowling: 74,
+      deathBowling: 58,
+      fielding: 75,
+      experience: 68,
+      consistency: 70,
+      recentForm: 74
+    }
+  }
+];
+
+for (const added of ADDED_DOMESTIC_BATCH_PLAYERS) {
+  if (seenIds.has(added.id)) continue;
+  seenIds.add(added.id);
+  BUILT_PROFILES.push({
+    id: added.id,
+    name: added.name,
+    nationality: 'Indian',
+    isOverseas: false,
+    dateOfBirth: added.dob,
+    age: calculateAgeFromDob(added.dob),
+    iplFranchiseHistory: added.iplFranchiseHistory ?? [],
+    iplFranchiseStints: added.iplFranchiseStints ?? [],
+    role: added.role,
+    tacticalTags: added.tacticalTags,
+    battingStyle: added.battingStyle,
+    bowlingStyle: added.bowlingStyle,
+    defaultBasePriceLakhs: 30,
+    dataOrigin: 'CATALOG_ENTRY',
+    dataNote: 'Auction list player entry (unrecorded career splits remain Unavailable).',
+    nationalTeamStatus: 'Uncapped Domestic',
+    nationalAvailabilityScore: 1.0,
+    iccT20Rank: null,
+    iccT20Category: null,
+    lastYearForm: added.lastYearForm,
+    isPremiumMarqueeTier: false,
+    customFairPriceMinLakhs: null,
+    customFairPriceMaxLakhs: null,
+    stats: nullStats(),
+    formatStats: null,
+    profileAuditStatus: 'VERIFIED',
+    recentPerformance: added.recentPerformance,
+    attributes: added.attributes
+  });
+  MEGA_ELIGIBILITY[added.id] = {
+    seasonId: 'MEGA_AUCTION',
+    playerId: added.id,
+    isEligible: true,
+    cappedStatus: 'Uncapped',
+    auctionSet: added.auctionSet,
+    basePriceLakhs: 30,
+    priorFranchise: null,
+    eligibilityNote: `Listed in ${added.auctionSet} at ₹30 L base.`
   };
 }
 
@@ -4242,6 +4748,7 @@ const ADDED_OVERSEAS_PLAYERS: Array<{
   nationalTeamStatus: PlayerProfile['nationalTeamStatus'];
   nationalAvailabilityScore: number;
   lastYearForm: number;
+  recentPerformance?: string;
   attributes: PlayerProfile['attributes'];
 }> = [
   {
@@ -4529,6 +5036,190 @@ const ADDED_OVERSEAS_PLAYERS: Array<{
       consistency: 80,
       recentForm: 80
     }
+  },
+  {
+    id: 'p_aaron_hardie',
+    name: 'Aaron Hardie',
+    role: 'Batting All-rounder',
+    tacticalTags: ['Middle Order', 'Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm medium-fast',
+    auctionSet: 'AL2',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 1.0,
+    lastYearForm: 80,
+    attributes: {
+      powerHitting: 81,
+      anchoring: 76,
+      finishing: 77,
+      paceBowling: 76,
+      spinBowling: 5,
+      deathBowling: 65,
+      fielding: 83,
+      experience: 81,
+      consistency: 79,
+      recentForm: 80
+    }
+  },
+  {
+    id: 'p_mustafizur_rahman',
+    name: 'Mustafizur Rahman',
+    role: 'Fast Bowler',
+    tacticalTags: ['Death Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Left-arm fast-medium',
+    auctionSet: 'FA1',
+    basePriceLakhs: 100,
+    cappedStatus: 'Capped',
+    nationalTeamStatus: 'Partial Availability Risk',
+    nationalAvailabilityScore: 0.88,
+    lastYearForm: 84,
+    attributes: {
+      powerHitting: 20,
+      anchoring: 16,
+      finishing: 20,
+      paceBowling: 86,
+      spinBowling: 5,
+      deathBowling: 89,
+      fielding: 80,
+      experience: 90,
+      consistency: 84,
+      recentForm: 84
+    }
+  },
+  {
+    id: 'p_taskin_ahmed',
+    name: 'Taskin Ahmed',
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    auctionSet: 'FA3',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    nationalTeamStatus: 'Partial Availability Risk',
+    nationalAvailabilityScore: 0.88,
+    lastYearForm: 81,
+    attributes: {
+      powerHitting: 28,
+      anchoring: 22,
+      finishing: 26,
+      paceBowling: 84,
+      spinBowling: 5,
+      deathBowling: 81,
+      fielding: 78,
+      experience: 85,
+      consistency: 79,
+      recentForm: 81
+    }
+  },
+  {
+    id: 'p_keemo_paul',
+    name: 'Keemo Paul',
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    auctionSet: 'AL2',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.94,
+    lastYearForm: 79,
+    attributes: {
+      powerHitting: 72,
+      anchoring: 62,
+      finishing: 74,
+      paceBowling: 81,
+      spinBowling: 5,
+      deathBowling: 79,
+      fielding: 82,
+      experience: 82,
+      consistency: 76,
+      recentForm: 79
+    }
+  },
+  {
+    id: 'p_mahli_beardman',
+    name: 'Mahli Beardman',
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    auctionSet: 'FA1',
+    basePriceLakhs: 200,
+    cappedStatus: 'Capped',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.94,
+    lastYearForm: 81,
+    attributes: {
+      powerHitting: 24,
+      anchoring: 18,
+      finishing: 22,
+      paceBowling: 84,
+      spinBowling: 5,
+      deathBowling: 79,
+      fielding: 78,
+      experience: 72,
+      consistency: 78,
+      recentForm: 81
+    }
+  },
+  {
+    id: 'p_jordan_hermann',
+    name: 'Jordan Hermann',
+    role: 'Batter',
+    tacticalTags: ['Opener', 'Top Order'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    auctionSet: 'BA1',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.94,
+    lastYearForm: 80,
+    attributes: {
+      powerHitting: 81,
+      anchoring: 82,
+      finishing: 72,
+      paceBowling: 5,
+      spinBowling: 18,
+      deathBowling: 5,
+      fielding: 82,
+      experience: 76,
+      consistency: 80,
+      recentForm: 80
+    }
+  },
+  {
+    id: 'p_lance_morris',
+    name: 'Lance Morris',
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm fast',
+    auctionSet: 'FA3',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.94,
+    lastYearForm: 81,
+    recentPerformance:
+      'Australia express right-arm fast bowler (ODI: 3M, 4W, Avg 24.00, Econ 4.68, BBI 2/13; T20/BBL: 35M, 40W, Avg 22.95, BBI 5/24) · Perth Scorchers.',
+    attributes: {
+      powerHitting: 20,
+      anchoring: 16,
+      finishing: 20,
+      paceBowling: 84,
+      spinBowling: 5,
+      deathBowling: 82,
+      fielding: 78,
+      experience: 76,
+      consistency: 78,
+      recentForm: 81
+    }
   }
 ];
 
@@ -4567,7 +5258,9 @@ for (const added of ADDED_OVERSEAS_PLAYERS) {
     stats: nullStats(),
     formatStats: enrichment?.formatStats ?? null,
     profileAuditStatus: enrichment?.profileAuditStatus ?? 'VERIFIED',
-    recentPerformance: `${added.nationalTeamStatus} · ${added.auctionSet} pool evaluation driven by form & availability rating.`,
+    recentPerformance:
+      added.recentPerformance ??
+      `${added.nationalTeamStatus} · ${added.auctionSet} pool evaluation driven by form & availability rating.`,
     attributes: added.attributes
   });
   MEGA_ELIGIBILITY[added.id] = {
@@ -4584,6 +5277,39 @@ for (const added of ADDED_OVERSEAS_PLAYERS) {
         : `₹${added.basePriceLakhs} L`
     } base.`
   };
+}
+
+// Remove Zak Foulkes (cat_278) after index-based cat_### ID assignment so no other cat_### IDs shift.
+// Retain his profile reference strictly for historical catalog candidate reconstruction.
+const REMOVED_ZAK_FOULKES_PROFILE: PlayerProfile | null =
+  BUILT_PROFILES.find((p) => p.id === 'cat_278') ?? null;
+const REMOVED_ZAK_FOULKES_SET = MEGA_ELIGIBILITY['cat_278']?.auctionSet ?? 'AL2';
+if (REMOVED_ZAK_FOULKES_PROFILE) {
+  const zakIdx = BUILT_PROFILES.indexOf(REMOVED_ZAK_FOULKES_PROFILE);
+  if (zakIdx !== -1) BUILT_PROFILES.splice(zakIdx, 1);
+  delete MEGA_ELIGIBILITY['cat_278'];
+}
+
+// Remove Ishant Sharma (cat_283) after index-based cat_### ID assignment so no other cat_### IDs shift.
+// Retain his profile reference strictly for historical catalog candidate reconstruction.
+const REMOVED_ISHANT_SHARMA_PROFILE: PlayerProfile | null =
+  BUILT_PROFILES.find((p) => p.id === 'cat_283') ?? null;
+const REMOVED_ISHANT_SHARMA_SET = MEGA_ELIGIBILITY['cat_283']?.auctionSet ?? 'FA2';
+if (REMOVED_ISHANT_SHARMA_PROFILE) {
+  const ishantIdx = BUILT_PROFILES.indexOf(REMOVED_ISHANT_SHARMA_PROFILE);
+  if (ishantIdx !== -1) BUILT_PROFILES.splice(ishantIdx, 1);
+  delete MEGA_ELIGIBILITY['cat_283'];
+}
+
+// Remove Umesh Yadav (cat_291) after index-based cat_### ID assignment so no other cat_### IDs shift.
+// Retain his profile reference strictly for historical catalog candidate reconstruction.
+const REMOVED_UMESH_YADAV_PROFILE: PlayerProfile | null =
+  BUILT_PROFILES.find((p) => p.id === 'cat_291') ?? null;
+const REMOVED_UMESH_YADAV_SET = MEGA_ELIGIBILITY['cat_291']?.auctionSet ?? 'FA2';
+if (REMOVED_UMESH_YADAV_PROFILE) {
+  const umeshIdx = BUILT_PROFILES.indexOf(REMOVED_UMESH_YADAV_PROFILE);
+  if (umeshIdx !== -1) BUILT_PROFILES.splice(umeshIdx, 1);
+  delete MEGA_ELIGIBILITY['cat_291'];
 }
 
 const setOrderIndex = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
@@ -4760,6 +5486,100 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
   const addedBenStokesIds = new Set(['p_ben_stokes']);
   const addedUwk2KeepersIds = new Set(['p_baba_indrajith', 'p_dinesh_bana']);
   const addedAssociateTrioIds = new Set(['p_bas_de_leede', 'p_lorcan_tucker', 'p_gerhard_erasmus']);
+  const addedAaronHardieIds = new Set(['p_aaron_hardie']);
+  const addedBangladeshPacersIds = new Set(['p_mustafizur_rahman', 'p_taskin_ahmed']);
+  const addedKeemoBeardmanHermannIds = new Set([
+    'p_keemo_paul',
+    'p_mahli_beardman',
+    'p_jordan_hermann'
+  ]);
+  const addedDomesticBatchIds = new Set([
+    ...ADDED_DOMESTIC_BATCH_PLAYERS.map((p) => p.id),
+    'p_lance_morris'
+  ]);
+  const HISTORICAL_SET_ORDER: AuctionSet[] = SET_ORDER.filter((s) => s !== 'Set 6');
+  const PRE_SET_6_PLAYER_SETS: Record<string, string> = {
+    cat_291: REMOVED_UMESH_YADAV_SET,
+    cat_183: 'BA1',
+    cat_185: 'BA1',
+    cat_191: 'AL1',
+    cat_344: 'FA1',
+    p_natarajan: 'FA1',
+    p_rahul_chahar: 'SP1',
+    cat_263: 'BA2',
+    p_tripathi: 'BA2',
+    cat_280: 'FA2',
+    p_harshal: 'FA2',
+    cat_285: 'FA2',
+    cat_217: 'FA3',
+    cat_399: 'FA4',
+    p_nitish_rana: 'Set 3'
+  };
+  const getPreSet6Set = (p: PlayerProfile): string =>
+    PRE_SET_6_PLAYER_SETS[p.id] ?? MEGA_ELIGIBILITY[p.id]?.auctionSet ?? '';
+
+  const historicalBaseProfiles: PlayerProfile[] = [
+    ...PLAYER_PROFILES.filter((p) => !addedDomesticBatchIds.has(p.id)),
+    ...(REMOVED_ZAK_FOULKES_PROFILE ? [REMOVED_ZAK_FOULKES_PROFILE] : []),
+    ...(REMOVED_ISHANT_SHARMA_PROFILE ? [REMOVED_ISHANT_SHARMA_PROFILE] : []),
+    ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : [])
+  ];
+
+  const getPreDomesticBatchSet = (p: PlayerProfile): string => {
+    if (p.id === 'cat_328') return 'USP2';
+    if (p.id === 'cat_290') return 'FA2';
+    if (p.id === 'cat_249') return 'UWK1';
+    if (p.id === 'cat_352' || p.id === 'cat_313') return 'UBA3';
+    if (p.id === 'cat_297' || p.id === 'cat_300') return 'UBA2';
+    if (
+      p.id === 'cat_230' ||
+      p.id === 'cat_232' ||
+      p.id === 'cat_227' ||
+      p.id === 'cat_233'
+    ) {
+      return 'UBA1';
+    }
+    return getPreSet6Set(p);
+  };
+
+  const getPreIshantBatchUpdateSet = (p: PlayerProfile): string => {
+    if (p.id === 'cat_283') return REMOVED_ISHANT_SHARMA_SET;
+    if (p.id === 'cat_255') return 'UFA1';
+    if (p.id === 'cat_320') return 'UFA2';
+    if (p.id === 'cat_357') return 'UAL3';
+    if (p.id === 'cat_240') return 'UAL1';
+    if (p.id === 'cat_464') return 'UAL6';
+    if (p.id === 'cat_241') return 'UAL1';
+    if (p.id === 'cat_469') return 'UAL6';
+    if (p.id === 'cat_483') return 'UAL7';
+    if (p.id === 'cat_502') return 'UAL9';
+    return getPreDomesticBatchSet(p);
+  };
+
+  const getPrePrinceAuqibSwapSet = (p: PlayerProfile): string => {
+    if (p.id === 'cat_080') return 'Set 2';
+    if (p.id === 'cat_045') return 'Set 1';
+    if (p.id === 'cat_278') return REMOVED_ZAK_FOULKES_SET;
+    return getPreIshantBatchUpdateSet(p);
+  };
+
+  const getPreOrourkeTongueSwapSet = (p: PlayerProfile): string => {
+    if (p.id === 'cat_292') return 'FA2';
+    if (p.id === 'cat_090') return 'FA1';
+    return getPrePrinceAuqibSwapSet(p);
+  };
+
+  const getPreCarseAbbottFa4Set = (p: PlayerProfile): string => {
+    const norm = normalizeName(p.name);
+    if (norm === 'brydon carse' || norm === 'sean abbott') return 'AL2';
+    return getPreOrourkeTongueSwapSet(p);
+  };
+
+  const getPreBangladeshPacersMoveSet = (p: PlayerProfile): string => {
+    const norm = normalizeName(p.name);
+    if (norm === 'fazalhaq farooqi') return 'FA1';
+    return getPreCarseAbbottFa4Set(p);
+  };
 
   const getPreAssociateTrioMoveSet = (p: PlayerProfile): string => {
     const norm = normalizeName(p.name);
@@ -4767,7 +5587,7 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
     if (norm === 'joshua tongue') return 'Set 3';
     if (norm === 'lungisani ngidi') return 'FA1';
     if (norm === 'uday saharan') return 'UAL1';
-    return MEGA_ELIGIBILITY[p.id]?.auctionSet ?? '';
+    return getPreBangladeshPacersMoveSet(p);
   };
 
   const getPreUwk2KeepersMoveSet = (p: PlayerProfile): string => {
@@ -4828,8 +5648,8 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 516p-47s (WK2 below AL2 + Siddharth Joon in Set 5, prior to adding SDNV Prasad, Salil/Tejasvi swap, Ravi Singh move, overseas trio, and later set moves)
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const pre516Profiles = PLAYER_PROFILES.filter(
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const pre516Profiles = historicalBaseProfiles.filter(
       (p) =>
         p.id !== 'p_sdnv_prasad' &&
         !addedTrioIds.has(p.id) &&
@@ -4837,7 +5657,10 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
         !addedBaartmanIds.has(p.id) &&
         !addedBenStokesIds.has(p.id) &&
         !addedUwk2KeepersIds.has(p.id) &&
-        !addedAssociateTrioIds.has(p.id)
+        !addedAssociateTrioIds.has(p.id) &&
+        !addedAaronHardieIds.has(p.id) &&
+        !addedBangladeshPacersIds.has(p.id) &&
+        !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const getSet = (p: PlayerProfile) => {
         const norm = normalizeName(p.name);
@@ -4862,13 +5685,13 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-sdnv-prasad-516p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
@@ -4879,15 +5702,18 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 517p-47s prior to moving Ravi Singh from UWK2 to UWK1, adding overseas trio, and later set moves
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preRaviUwk1Profiles = PLAYER_PROFILES.filter(
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preRaviUwk1Profiles = historicalBaseProfiles.filter(
       (p) =>
         !addedTrioIds.has(p.id) &&
         !addedLatestOverseasIds.has(p.id) &&
         !addedBaartmanIds.has(p.id) &&
         !addedBenStokesIds.has(p.id) &&
         !addedUwk2KeepersIds.has(p.id) &&
-        !addedAssociateTrioIds.has(p.id)
+        !addedAssociateTrioIds.has(p.id) &&
+        !addedAaronHardieIds.has(p.id) &&
+        !addedBangladeshPacersIds.has(p.id) &&
+        !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const getSet = (p: PlayerProfile) => {
         const norm = normalizeName(p.name);
@@ -4910,13 +5736,13 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-ravi-singh-uwk1-517p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
@@ -4927,15 +5753,18 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 517p-47s prior to adding Blessing Muzarabani, James Coles, Keshav Maharaj, and later set moves
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preOverseasTrioProfiles = PLAYER_PROFILES.filter(
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preOverseasTrioProfiles = historicalBaseProfiles.filter(
       (p) =>
         !addedTrioIds.has(p.id) &&
         !addedLatestOverseasIds.has(p.id) &&
         !addedBaartmanIds.has(p.id) &&
         !addedBenStokesIds.has(p.id) &&
         !addedUwk2KeepersIds.has(p.id) &&
-        !addedAssociateTrioIds.has(p.id)
+        !addedAssociateTrioIds.has(p.id) &&
+        !addedAaronHardieIds.has(p.id) &&
+        !addedBangladeshPacersIds.has(p.id) &&
+        !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreSwapsSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreSwapsSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -4953,13 +5782,13 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-overseas-trio-517p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
@@ -4970,14 +5799,17 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 520p-47s prior to Jayant Yadav, Bethell/Connolly swap, Ashwin Hebbar, and Tripurana Vijay moves
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preSetMovesProfiles = PLAYER_PROFILES.filter(
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preSetMovesProfiles = historicalBaseProfiles.filter(
       (p) =>
         !addedLatestOverseasIds.has(p.id) &&
         !addedBaartmanIds.has(p.id) &&
         !addedBenStokesIds.has(p.id) &&
         !addedUwk2KeepersIds.has(p.id) &&
-        !addedAssociateTrioIds.has(p.id)
+        !addedAssociateTrioIds.has(p.id) &&
+        !addedAaronHardieIds.has(p.id) &&
+        !addedBangladeshPacersIds.has(p.id) &&
+        !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreSwapsSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreSwapsSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -4995,13 +5827,13 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-set-moves-520p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
@@ -5012,14 +5844,17 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 520p-47s prior to Ajay Mandal/Raj Angad Bawa <-> Mahipal Lomror/Prashant Veer swap, Uday Saharan, and Abhinav Tejrana moves
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preAllrounderSwapsProfiles = PLAYER_PROFILES.filter(
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preAllrounderSwapsProfiles = historicalBaseProfiles.filter(
       (p) =>
         !addedLatestOverseasIds.has(p.id) &&
         !addedBaartmanIds.has(p.id) &&
         !addedBenStokesIds.has(p.id) &&
         !addedUwk2KeepersIds.has(p.id) &&
-        !addedAssociateTrioIds.has(p.id)
+        !addedAssociateTrioIds.has(p.id) &&
+        !addedAaronHardieIds.has(p.id) &&
+        !addedBangladeshPacersIds.has(p.id) &&
+        !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreAllrounderSwapsSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreAllrounderSwapsSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -5037,13 +5872,13 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-allrounder-swaps-520p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
@@ -5054,14 +5889,17 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 520p-47s prior to Bailapudi/Swapnil/Edhen/Ajay/Abhinandan/Yudhvir moves and Walter/Basson/Pollard additions
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preLatestMovesProfiles = PLAYER_PROFILES.filter(
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preLatestMovesProfiles = historicalBaseProfiles.filter(
       (p) =>
         !addedLatestOverseasIds.has(p.id) &&
         !addedBaartmanIds.has(p.id) &&
         !addedBenStokesIds.has(p.id) &&
         !addedUwk2KeepersIds.has(p.id) &&
-        !addedAssociateTrioIds.has(p.id)
+        !addedAssociateTrioIds.has(p.id) &&
+        !addedAaronHardieIds.has(p.id) &&
+        !addedBangladeshPacersIds.has(p.id) &&
+        !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreLatestMovesSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreLatestMovesSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -5079,13 +5917,13 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-latest-moves-520p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
@@ -5096,13 +5934,16 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 523p-47s prior to Subramanyan/Curran/Coetzee/Ferguson/Henry/Mavi/Saini moves and Ottneil Baartman addition
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preBaartmanProfiles = PLAYER_PROFILES.filter(
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preBaartmanProfiles = historicalBaseProfiles.filter(
       (p) =>
         !addedBaartmanIds.has(p.id) &&
         !addedBenStokesIds.has(p.id) &&
         !addedUwk2KeepersIds.has(p.id) &&
-        !addedAssociateTrioIds.has(p.id)
+        !addedAssociateTrioIds.has(p.id) &&
+        !addedAaronHardieIds.has(p.id) &&
+        !addedBangladeshPacersIds.has(p.id) &&
+        !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreBaartmanMovesSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreBaartmanMovesSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -5120,13 +5961,13 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-baartman-523p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
@@ -5137,12 +5978,15 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 524p-47s prior to Brijesh Sharma move from UFA6 to UFA1 (and prior to Ben Stokes addition)
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preBrijeshProfiles = PLAYER_PROFILES.filter(
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preBrijeshProfiles = historicalBaseProfiles.filter(
       (p) =>
         !addedBenStokesIds.has(p.id) &&
         !addedUwk2KeepersIds.has(p.id) &&
-        !addedAssociateTrioIds.has(p.id)
+        !addedAssociateTrioIds.has(p.id) &&
+        !addedAaronHardieIds.has(p.id) &&
+        !addedBangladeshPacersIds.has(p.id) &&
+        !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreBrijeshMoveSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreBrijeshMoveSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -5160,13 +6004,13 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-brijesh-ufa1-524p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
@@ -5177,12 +6021,15 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 524p-47s prior to Ben Stokes addition in Marquee Set 1
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preBenStokesProfiles = PLAYER_PROFILES.filter(
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preBenStokesProfiles = historicalBaseProfiles.filter(
       (p) =>
         !addedBenStokesIds.has(p.id) &&
         !addedUwk2KeepersIds.has(p.id) &&
-        !addedAssociateTrioIds.has(p.id)
+        !addedAssociateTrioIds.has(p.id) &&
+        !addedAaronHardieIds.has(p.id) &&
+        !addedBangladeshPacersIds.has(p.id) &&
+        !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreUwk2KeepersMoveSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreUwk2KeepersMoveSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -5200,13 +6047,13 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-ben-stokes-524p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
@@ -5217,9 +6064,9 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 525p-47s prior to UWK2 keeper additions (Baba Indrajith, Dinesh Bana) and Bedi/Ahir/Bhui/Buddhi/Sharma/Rawat moves
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preUwk2KeepersProfiles = PLAYER_PROFILES.filter(
-      (p) => !addedUwk2KeepersIds.has(p.id) && !addedAssociateTrioIds.has(p.id)
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preUwk2KeepersProfiles = historicalBaseProfiles.filter(
+      (p) => !addedUwk2KeepersIds.has(p.id) && !addedAssociateTrioIds.has(p.id) && !addedAaronHardieIds.has(p.id) && !addedBangladeshPacersIds.has(p.id) && !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreUwk2KeepersMoveSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreUwk2KeepersMoveSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -5237,13 +6084,13 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-uwk2-keepers-525p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
@@ -5254,9 +6101,9 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 
   // 527p-47s prior to Bas de Leede, Lorcan Tucker, Gerhard Erasmus additions and Omarzai/Tongue/Ngidi/Saharan updates
   {
-    const setIdx = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
-    const preAssociateTrioProfiles = PLAYER_PROFILES.filter(
-      (p) => !addedAssociateTrioIds.has(p.id)
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preAssociateTrioProfiles = historicalBaseProfiles.filter(
+      (p) => !addedAssociateTrioIds.has(p.id) && !addedAaronHardieIds.has(p.id) && !addedBangladeshPacersIds.has(p.id) && !addedKeemoBeardmanHermannIds.has(p.id)
     ).sort((a, b) => {
       const setA = setIdx.get(getPreAssociateTrioMoveSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreAssociateTrioMoveSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -5274,13 +6121,354 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
       displayNameById.set(p.id, p.name);
       idByNormName.set(norm, p.id);
     }
-    const fp = `${SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
     if (!dedup.has(fp)) {
       dedup.set(fp, {
         key: 'pre-associate-trio-527p-47s',
         totalPlayers: playerIds.length,
-        totalSets: SET_ORDER.length,
-        setOrder: [...SET_ORDER],
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
+        playerIds,
+        normNameById,
+        displayNameById,
+        idByNormName
+      });
+    }
+  }
+
+  // 530p-47s prior to Aaron Hardie addition in AL2
+  {
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preAaronHardieProfiles = historicalBaseProfiles.filter(
+      (p) => !addedAaronHardieIds.has(p.id) && !addedBangladeshPacersIds.has(p.id) && !addedKeemoBeardmanHermannIds.has(p.id)
+    ).sort((a, b) => {
+      const setA = setIdx.get(getPreBangladeshPacersMoveSet(a)) ?? Number.MAX_SAFE_INTEGER;
+      const setB = setIdx.get(getPreBangladeshPacersMoveSet(b)) ?? Number.MAX_SAFE_INTEGER;
+      if (setA !== setB) return setA - setB;
+      return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+    });
+    const normNameById = new Map<string, string>();
+    const displayNameById = new Map<string, string>();
+    const idByNormName = new Map<string, string>();
+    const playerIds: string[] = [];
+    for (const p of preAaronHardieProfiles) {
+      const norm = normalizeName(p.name);
+      playerIds.push(p.id);
+      normNameById.set(p.id, norm);
+      displayNameById.set(p.id, p.name);
+      idByNormName.set(norm, p.id);
+    }
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    if (!dedup.has(fp)) {
+      dedup.set(fp, {
+        key: 'pre-aaron-hardie-530p-47s',
+        totalPlayers: playerIds.length,
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
+        playerIds,
+        normNameById,
+        displayNameById,
+        idByNormName
+      });
+    }
+  }
+
+  // 531p-47s prior to Mustafizur Rahman & Taskin Ahmed additions and Mustafizur <-> Farooqi swap
+  {
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preBangladeshPacersProfiles = historicalBaseProfiles.filter(
+      (p) => !addedBangladeshPacersIds.has(p.id) && !addedKeemoBeardmanHermannIds.has(p.id)
+    ).sort((a, b) => {
+      const setA = setIdx.get(getPreBangladeshPacersMoveSet(a)) ?? Number.MAX_SAFE_INTEGER;
+      const setB = setIdx.get(getPreBangladeshPacersMoveSet(b)) ?? Number.MAX_SAFE_INTEGER;
+      if (setA !== setB) return setA - setB;
+      return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+    });
+    const normNameById = new Map<string, string>();
+    const displayNameById = new Map<string, string>();
+    const idByNormName = new Map<string, string>();
+    const playerIds: string[] = [];
+    for (const p of preBangladeshPacersProfiles) {
+      const norm = normalizeName(p.name);
+      playerIds.push(p.id);
+      normNameById.set(p.id, norm);
+      displayNameById.set(p.id, p.name);
+      idByNormName.set(norm, p.id);
+    }
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    if (!dedup.has(fp)) {
+      dedup.set(fp, {
+        key: 'pre-bangladesh-pacers-531p-47s',
+        totalPlayers: playerIds.length,
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
+        playerIds,
+        normNameById,
+        displayNameById,
+        idByNormName
+      });
+    }
+  }
+
+  // 533p-47s prior to removing Zak Foulkes and adding Keemo Paul, Mahli Beardman, and Jordan Hermann
+  {
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preKeemoBeardmanHermannProfiles = historicalBaseProfiles.filter(
+      (p) => !addedKeemoBeardmanHermannIds.has(p.id)
+    ).sort((a, b) => {
+      const getSet = (p: PlayerProfile) => getPreCarseAbbottFa4Set(p);
+      const setA = setIdx.get(getSet(a)) ?? Number.MAX_SAFE_INTEGER;
+      const setB = setIdx.get(getSet(b)) ?? Number.MAX_SAFE_INTEGER;
+      if (setA !== setB) return setA - setB;
+      return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+    });
+    const normNameById = new Map<string, string>();
+    const displayNameById = new Map<string, string>();
+    const idByNormName = new Map<string, string>();
+    const playerIds: string[] = [];
+    for (const p of preKeemoBeardmanHermannProfiles) {
+      const norm = normalizeName(p.name);
+      playerIds.push(p.id);
+      normNameById.set(p.id, norm);
+      displayNameById.set(p.id, p.name);
+      idByNormName.set(norm, p.id);
+    }
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    if (!dedup.has(fp)) {
+      dedup.set(fp, {
+        key: 'pre-keemo-beardman-hermann-533p-47s',
+        totalPlayers: playerIds.length,
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
+        playerIds,
+        normNameById,
+        displayNameById,
+        idByNormName
+      });
+    }
+  }
+
+  // 535p-47s prior to moving Brydon Carse and Sean Abbott from AL2 to FA4
+  {
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preCarseAbbottProfiles = PLAYER_PROFILES.filter((p) => !addedDomesticBatchIds.has(p.id)).sort((a, b) => {
+      const setA = setIdx.get(getPreCarseAbbottFa4Set(a)) ?? Number.MAX_SAFE_INTEGER;
+      const setB = setIdx.get(getPreCarseAbbottFa4Set(b)) ?? Number.MAX_SAFE_INTEGER;
+      if (setA !== setB) return setA - setB;
+      return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+    });
+    const normNameById = new Map<string, string>();
+    const displayNameById = new Map<string, string>();
+    const idByNormName = new Map<string, string>();
+    const playerIds: string[] = [];
+    for (const p of preCarseAbbottProfiles) {
+      const norm = normalizeName(p.name);
+      playerIds.push(p.id);
+      normNameById.set(p.id, norm);
+      displayNameById.set(p.id, p.name);
+      idByNormName.set(norm, p.id);
+    }
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    if (!dedup.has(fp)) {
+      dedup.set(fp, {
+        key: 'pre-carse-abbott-fa4-535p-47s',
+        totalPlayers: playerIds.length,
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
+        playerIds,
+        normNameById,
+        displayNameById,
+        idByNormName
+      });
+    }
+  }
+
+  // 535p-47s prior to renaming William Orourke -> William O'Rourke and swapping with Joshua Tongue
+  {
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preOrourkeTongueProfiles = PLAYER_PROFILES.filter((p) => !addedDomesticBatchIds.has(p.id)).sort((a, b) => {
+      const setA = setIdx.get(getPreOrourkeTongueSwapSet(a)) ?? Number.MAX_SAFE_INTEGER;
+      const setB = setIdx.get(getPreOrourkeTongueSwapSet(b)) ?? Number.MAX_SAFE_INTEGER;
+      if (setA !== setB) return setA - setB;
+      const nameA = a.id === 'cat_292' ? 'William Orourke' : a.name;
+      const nameB = b.id === 'cat_292' ? 'William Orourke' : b.name;
+      return nameA.localeCompare(nameB, 'en', { sensitivity: 'base' });
+    });
+    const normNameById = new Map<string, string>();
+    const displayNameById = new Map<string, string>();
+    const idByNormName = new Map<string, string>();
+    const playerIds: string[] = [];
+    for (const p of preOrourkeTongueProfiles) {
+      const displayName = p.id === 'cat_292' ? 'William Orourke' : p.name;
+      const norm = normalizeName(displayName);
+      playerIds.push(p.id);
+      normNameById.set(p.id, norm);
+      displayNameById.set(p.id, displayName);
+      idByNormName.set(norm, p.id);
+    }
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    if (!dedup.has(fp)) {
+      dedup.set(fp, {
+        key: 'pre-orourke-tongue-swap-535p-47s',
+        totalPlayers: playerIds.length,
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
+        playerIds,
+        normNameById,
+        displayNameById,
+        idByNormName
+      });
+    }
+  }
+
+  // 535p-47s prior to renaming Auqib Dar -> Auqib Nabi and swapping with Prince Yadav
+  {
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const prePrinceAuqibProfiles = PLAYER_PROFILES.filter((p) => !addedDomesticBatchIds.has(p.id)).sort((a, b) => {
+      const setA = setIdx.get(getPrePrinceAuqibSwapSet(a)) ?? Number.MAX_SAFE_INTEGER;
+      const setB = setIdx.get(getPrePrinceAuqibSwapSet(b)) ?? Number.MAX_SAFE_INTEGER;
+      if (setA !== setB) return setA - setB;
+      const nameA = a.id === 'cat_045' ? 'Auqib Dar' : a.name;
+      const nameB = b.id === 'cat_045' ? 'Auqib Dar' : b.name;
+      return nameA.localeCompare(nameB, 'en', { sensitivity: 'base' });
+    });
+    const normNameById = new Map<string, string>();
+    const displayNameById = new Map<string, string>();
+    const idByNormName = new Map<string, string>();
+    const playerIds: string[] = [];
+    for (const p of prePrinceAuqibProfiles) {
+      const displayName = p.id === 'cat_045' ? 'Auqib Dar' : p.name;
+      const norm = normalizeName(displayName);
+      playerIds.push(p.id);
+      normNameById.set(p.id, norm);
+      displayNameById.set(p.id, displayName);
+      idByNormName.set(norm, p.id);
+    }
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    if (!dedup.has(fp)) {
+      dedup.set(fp, {
+        key: 'pre-prince-auqib-swap-535p-47s',
+        totalPlayers: playerIds.length,
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
+        playerIds,
+        normNameById,
+        displayNameById,
+        idByNormName
+      });
+    }
+  }
+
+  // 535p-47s prior to removing Ishant Sharma and applying UFA/UAL swaps & UAL2 moves
+  {
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preIshantBatchProfiles = [
+      ...PLAYER_PROFILES.filter((p) => !addedDomesticBatchIds.has(p.id)),
+      ...(REMOVED_ISHANT_SHARMA_PROFILE ? [REMOVED_ISHANT_SHARMA_PROFILE] : []),
+      ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : [])
+    ].sort((a, b) => {
+      const setA = setIdx.get(getPreIshantBatchUpdateSet(a)) ?? Number.MAX_SAFE_INTEGER;
+      const setB = setIdx.get(getPreIshantBatchUpdateSet(b)) ?? Number.MAX_SAFE_INTEGER;
+      if (setA !== setB) return setA - setB;
+      return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+    });
+    const normNameById = new Map<string, string>();
+    const displayNameById = new Map<string, string>();
+    const idByNormName = new Map<string, string>();
+    const playerIds: string[] = [];
+    for (const p of preIshantBatchProfiles) {
+      const norm = normalizeName(p.name);
+      playerIds.push(p.id);
+      normNameById.set(p.id, norm);
+      displayNameById.set(p.id, p.name);
+      idByNormName.set(norm, p.id);
+    }
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    if (!dedup.has(fp)) {
+      dedup.set(fp, {
+        key: 'pre-ishant-batch-update-535p-47s',
+        totalPlayers: playerIds.length,
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
+        playerIds,
+        normNameById,
+        displayNameById,
+        idByNormName
+      });
+    }
+  }
+
+  // 534p-47s prior to moving Kartik Chadha to USP1 and adding 6 domestic players at 30L
+  {
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preDomesticBatchProfiles = [
+      ...PLAYER_PROFILES.filter((p) => !addedDomesticBatchIds.has(p.id)),
+      ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : [])
+    ].sort((a, b) => {
+      const setA = setIdx.get(getPreDomesticBatchSet(a)) ?? Number.MAX_SAFE_INTEGER;
+      const setB = setIdx.get(getPreDomesticBatchSet(b)) ?? Number.MAX_SAFE_INTEGER;
+      if (setA !== setB) return setA - setB;
+      return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+    });
+    const normNameById = new Map<string, string>();
+    const displayNameById = new Map<string, string>();
+    const idByNormName = new Map<string, string>();
+    const playerIds: string[] = [];
+    for (const p of preDomesticBatchProfiles) {
+      const norm = normalizeName(p.name);
+      playerIds.push(p.id);
+      normNameById.set(p.id, norm);
+      displayNameById.set(p.id, p.name);
+      idByNormName.set(norm, p.id);
+    }
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    if (!dedup.has(fp)) {
+      dedup.set(fp, {
+        key: 'pre-domestic-batch-534p-47s',
+        totalPlayers: playerIds.length,
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
+        playerIds,
+        normNameById,
+        displayNameById,
+        idByNormName
+      });
+    }
+  }
+
+  // 545p-47s prior to removing Umesh Yadav, renaming Mayank Agarawal -> Mayank Agarwal, and adding Set 6
+  {
+    const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
+    const preSet6Profiles = [
+      ...PLAYER_PROFILES,
+      ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : [])
+    ].sort((a, b) => {
+      const setA = setIdx.get(getPreSet6Set(a)) ?? Number.MAX_SAFE_INTEGER;
+      const setB = setIdx.get(getPreSet6Set(b)) ?? Number.MAX_SAFE_INTEGER;
+      if (setA !== setB) return setA - setB;
+      const nameA = a.id === 'cat_263' ? 'Mayank Agarawal' : a.name;
+      const nameB = b.id === 'cat_263' ? 'Mayank Agarawal' : b.name;
+      return nameA.localeCompare(nameB, 'en', { sensitivity: 'base' });
+    });
+    const normNameById = new Map<string, string>();
+    const displayNameById = new Map<string, string>();
+    const idByNormName = new Map<string, string>();
+    const playerIds: string[] = [];
+    for (const p of preSet6Profiles) {
+      const displayName = p.id === 'cat_263' ? 'Mayank Agarawal' : p.name;
+      const norm = normalizeName(displayName);
+      playerIds.push(p.id);
+      normNameById.set(p.id, norm);
+      displayNameById.set(p.id, displayName);
+      idByNormName.set(norm, p.id);
+    }
+    const fp = `${HISTORICAL_SET_ORDER.join(',')}||${playerIds.join(',')}`;
+    if (!dedup.has(fp)) {
+      dedup.set(fp, {
+        key: 'pre-set6-545p-47s',
+        totalPlayers: playerIds.length,
+        totalSets: HISTORICAL_SET_ORDER.length,
+        setOrder: [...HISTORICAL_SET_ORDER],
         playerIds,
         normNameById,
         displayNameById,
