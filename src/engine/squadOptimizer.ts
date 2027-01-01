@@ -476,35 +476,72 @@ export function resolvePlayerAge(p: ComposablePlayerRef): number | null {
   return catalogFallbackLookup?.(getComposableId(p))?.age ?? null;
 }
 
+const MAX_STYLE_CACHE_SIZE = 512;
+const leftHandStyleCache = new Map<string, boolean>();
+const spinStyleCache = new Map<string, SpinStyleCategory | null>();
+const paceStyleCache = new Map<string, boolean>();
+const expressFastStyleCache = new Map<string, boolean>();
+const doesNotBowlCache = new Map<string, boolean>();
+
+function setBoundedCache<K, V>(cache: Map<K, V>, key: K, value: V): V {
+  if (cache.size >= MAX_STYLE_CACHE_SIZE) {
+    cache.clear();
+  }
+  cache.set(key, value);
+  return value;
+}
+
 /**
  * Strictly checks batting handedness (never bowling style or bowling handedness).
  */
 export function isLeftHandedBatter(p: ComposablePlayerRef): boolean {
-  return /\bleft\b/i.test(resolvePlayerBattingStyle(p));
+  const style = resolvePlayerBattingStyle(p);
+  const cached = leftHandStyleCache.get(style);
+  if (cached !== undefined) return cached;
+  return setBoundedCache(leftHandStyleCache, style, /\bleft\b/i.test(style));
 }
 
 /**
  * Extracts normalized spin variety from actual bowling style string.
  */
 export function getSpinStyleCategory(p: ComposablePlayerRef): SpinStyleCategory | null {
-  const low = resolvePlayerBowlingStyle(p).toLowerCase();
-  if (!/offbreak|legbreak|orthodox|wrist|chinaman|slow|spin|googly/.test(low)) {
-    return null;
+  const style = resolvePlayerBowlingStyle(p);
+  const cached = spinStyleCache.get(style);
+  if (cached !== undefined) return cached;
+  const low = style.toLowerCase();
+  let result: SpinStyleCategory | null = null;
+  if (/offbreak|legbreak|orthodox|wrist|chinaman|slow|spin|googly/.test(low)) {
+    if (/left-arm wrist|chinaman/.test(low)) result = 'LWS';
+    else if (/left-arm orthodox|\bsla\b/.test(low)) result = 'SLA';
+    else if (/legbreak|googly/.test(low) && /offbreak/.test(low)) result = 'MIXED';
+    else if (/legbreak|googly/.test(low)) result = 'LEG';
+    else if (/offbreak/.test(low)) result = 'OFF';
   }
-  if (/left-arm wrist|chinaman/.test(low)) return 'LWS';
-  if (/left-arm orthodox|\bsla\b/.test(low)) return 'SLA';
-  if (/legbreak|googly/.test(low) && /offbreak/.test(low)) return 'MIXED';
-  if (/legbreak|googly/.test(low)) return 'LEG';
-  if (/offbreak/.test(low)) return 'OFF';
-  return null;
+  return setBoundedCache(spinStyleCache, style, result);
 }
 
 function isPaceStyleString(style: string): boolean {
+  const cached = paceStyleCache.get(style);
+  if (cached !== undefined) return cached;
   const low = style.toLowerCase();
-  if (/offbreak|legbreak|orthodox|wrist|chinaman|slow|spin|googly|does not bowl|none/.test(low)) {
-    return false;
-  }
-  return /fast|medium|seam|pace/.test(low);
+  const result =
+    !/offbreak|legbreak|orthodox|wrist|chinaman|slow|spin|googly|does not bowl|none/.test(low) &&
+    /fast|medium|seam|pace/.test(low);
+  return setBoundedCache(paceStyleCache, style, result);
+}
+
+function isExpressFastStyleString(style: string): boolean {
+  const cached = expressFastStyleCache.get(style);
+  if (cached !== undefined) return cached;
+  const low = style.toLowerCase();
+  const result = /\bfast\b/.test(low) && !/fast-medium|medium-fast|medium/.test(low);
+  return setBoundedCache(expressFastStyleCache, style, result);
+}
+
+function isDoesNotBowlString(style: string): boolean {
+  const cached = doesNotBowlCache.get(style);
+  if (cached !== undefined) return cached;
+  return setBoundedCache(doesNotBowlCache, style, /does not bowl|none/i.test(style.trim()));
 }
 
 /**
@@ -522,15 +559,12 @@ export function classifyBowlingOption(p: ComposablePlayerRef): BowlingOptionCate
   const attrs = resolvePlayerAttributes(p);
   const paceAttr = attrs?.paceBowling ?? 0;
   const spinAttr = attrs?.spinBowling ?? 0;
-  const spinStyle = getSpinStyleCategory(p);
-  const isPaceStyle = isPaceStyleString(style);
 
   if (p.role === 'Fast Bowler') {
-    const low = style.toLowerCase();
-    const isExpressOrFast = /\bfast\b/.test(low) && !/fast-medium|medium-fast|medium/.test(low);
-    return isExpressOrFast ? 'SPECIALIST_FAST' : 'SPECIALIST_FAST_MEDIUM';
+    return isExpressFastStyleString(style) ? 'SPECIALIST_FAST' : 'SPECIALIST_FAST_MEDIUM';
   }
 
+  const spinStyle = getSpinStyleCategory(p);
   if (p.role === 'Spin Bowler') {
     return spinStyle !== null || spinAttr >= MIN_GENUINE_AR_BOWLING_RATING
       ? 'SPECIALIST_SPIN'
@@ -538,7 +572,7 @@ export function classifyBowlingOption(p: ComposablePlayerRef): BowlingOptionCate
   }
 
   // Batting All-rounder or Bowling All-rounder
-  if (/does not bowl|none/i.test(style.trim())) {
+  if (isDoesNotBowlString(style)) {
     return 'NONE';
   }
 
@@ -548,7 +582,7 @@ export function classifyBowlingOption(p: ComposablePlayerRef): BowlingOptionCate
       : 'NONE';
   }
 
-  if (isPaceStyle) {
+  if (isPaceStyleString(style)) {
     return paceAttr >= MIN_GENUINE_AR_BOWLING_RATING && paceAttr > spinAttr
       ? 'PACE_ALL_ROUNDER'
       : 'NONE';

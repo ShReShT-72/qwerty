@@ -46,6 +46,7 @@ import {
   computeFranchiseWillingness,
   computePlayerSalaryCapLakhs,
   computePlayerUrgentSalaryCapLakhs,
+  getGenuineBowlingAllRounderStyleKey,
   isStrategicCaptaincyCandidateName,
   isStrategicViceCaptaincyCandidateName
 } from '../src/engine/valuation.ts';
@@ -227,8 +228,8 @@ async function main(): Promise<void> {
   assert.strictEqual(getSpinStyleCategory(PLAYER_BY_ID['p_rashid']), 'LEG');
   assert.strictEqual(classifyBowlingOption(PLAYER_BY_ID['cat_017']), 'SPECIALIST_SPIN');
   assert.strictEqual(getSpinStyleCategory(PLAYER_BY_ID['cat_017']), 'LWS');
-  assert.strictEqual(classifyBowlingOption(PLAYER_BY_ID['p_narine']), 'SPIN_ALL_ROUNDER');
-  assert.strictEqual(getSpinStyleCategory(PLAYER_BY_ID['p_narine']), 'OFF');
+  assert.strictEqual(classifyBowlingOption(PLAYER_BY_ID['p_chris_green']), 'SPIN_ALL_ROUNDER');
+  assert.strictEqual(getSpinStyleCategory(PLAYER_BY_ID['p_chris_green']), 'OFF');
 
   // Pure batters & WKs with part-time bowling styles MUST NOT count as genuine pace/spin options
   assert.strictEqual(isGenuineSpinOption(PLAYER_BY_ID['p_kohli']), false);
@@ -603,6 +604,78 @@ async function main(): Promise<void> {
     console.log(
       `   [OK] Scenario D (3D Dist): Unmet RCB=${evalRcbUnmet.willingnessLakhs}L(u=${evalRcbUnmet.urgencyScore}) > Fulfilled GT=${evalGtFulfilledWhileUnmet.willingnessLakhs}L(u=${evalGtFulfilledWhileUnmet.urgencyScore}); Satisfied-league GT on Noor=${evalGtWhenLeagueSatisfied.willingnessLakhs}L\n`
     );
+
+    // 3c. Bowling All-Rounder Composition Diversity (genuine ability classification + duplicate-style discouragement + complementary combos)
+    console.log('3c. Verifying Bowling All-Rounder Composition Diversity...');
+    const hardik = getReal('p_hardik');
+    const stokesAr = getReal('p_ben_stokes');
+    const curran = getReal('p_curran');
+    const omarzai = getReal('p_omarzai');
+    const shepherd = getReal('p_romario');
+    const tewatia = getReal('p_tewatia');
+    const parag = getReal('p_parag');
+    const dube = getReal('p_dube');
+    const ashutosh = getReal('p_ashutosh');
+    const shashank = getReal('p_shashank');
+    const ferreira = getReal('cat_107');
+    const samad = getReal('p_samad');
+
+    assert.strictEqual(getGenuineBowlingAllRounderStyleKey(axar), 'SPIN:SLA');
+    assert.strictEqual(getGenuineBowlingAllRounderStyleKey(rashid), 'SPIN:LEG');
+    assert.strictEqual(getGenuineBowlingAllRounderStyleKey(sundar), 'SPIN:OFF');
+    assert.strictEqual(getGenuineBowlingAllRounderStyleKey(hardik), 'PACE:RIGHT_FAST_MEDIUM');
+    assert.strictEqual(getGenuineBowlingAllRounderStyleKey(curran), 'PACE:LEFT_FAST_MEDIUM');
+    for (const partTimer of [parag, dube, ashutosh, shashank, ferreira, samad, getReal('p_kohli'), getReal('p_bumrah'), chahal]) {
+      assert.strictEqual(
+        getGenuineBowlingAllRounderStyleKey(partTimer),
+        null,
+        `Part-timer/non-AR ${partTimer.name} must NOT be classified as a genuine bowling all-rounder`
+      );
+    }
+
+    // Owning 2 Right-arm fast-medium ARs (Hardik + Shepherd): Left-arm fast-medium (Sam Curran) & Spin AR (Sundar) outscore duplicate RFM (Omarzai)
+    const stPaceArDiv = createInitialAuctionState(cfg, { seed: 42, allAI: false });
+    stPaceArDiv.franchises.GT.squad.push(toAcquired(hardik, 2000), toAcquired(shepherd, 400));
+    stPaceArDiv.franchises.GT.purseRemainingLakhs -= 2400;
+    const remPaceDiv = remainingPool(['p_hardik', 'p_romario']);
+    const evalCurranDiv = computeFranchiseWillingness(stPaceArDiv.franchises.GT, curran, stPaceArDiv.franchises, remPaceDiv, cfg, 42);
+    const evalSundarPaceDiv = computeFranchiseWillingness(stPaceArDiv.franchises.GT, sundar, stPaceArDiv.franchises, remPaceDiv, cfg, 42);
+    const evalOmarzaiDup = computeFranchiseWillingness(stPaceArDiv.franchises.GT, omarzai, stPaceArDiv.franchises, remPaceDiv, cfg, 42);
+    assert.ok(
+      evalCurranDiv.willingnessLakhs / Math.max(1, curran.fairMarketValueLakhs) >
+        evalOmarzaiDup.willingnessLakhs / Math.max(1, omarzai.fairMarketValueLakhs),
+      `Left-arm seam AR Curran (${evalCurranDiv.willingnessLakhs}/${curran.fairMarketValueLakhs}) must outscore 3rd RFM Omarzai (${evalOmarzaiDup.willingnessLakhs}/${omarzai.fairMarketValueLakhs})`
+    );
+    assert.ok(
+      evalSundarPaceDiv.urgencyScore > evalOmarzaiDup.urgencyScore,
+      `Spin AR Sundar (u=${evalSundarPaceDiv.urgencyScore}) must out-prioritize 3rd RFM Omarzai (u=${evalOmarzaiDup.urgencyScore}) to form Pace AR + Spin AR balance`
+    );
+
+    // Owning 1 SLA AR (Axar) + 1 Spec Spin (Chahal) -> fresh OFF AR (Sundar) & Pace AR (Curran) outscore 2nd SLA AR (Santner), while duplicate stays non-zero when needed
+    const stSpinArDiv = createInitialAuctionState(cfg, { seed: 42, allAI: false });
+    stSpinArDiv.franchises.RR.squad.push(toAcquired(axar, 1400), toAcquired(chahal, 1200));
+    stSpinArDiv.franchises.RR.purseRemainingLakhs -= 2600;
+    const remSpinArDiv = remainingPool(['p_axar', 'p_chahal']);
+    const evalTewatiaFresh = computeFranchiseWillingness(stSpinArDiv.franchises.RR, tewatia, stSpinArDiv.franchises, remSpinArDiv, cfg, 42);
+    const evalSantnerDupSla = computeFranchiseWillingness(stSpinArDiv.franchises.RR, santner, stSpinArDiv.franchises, remSpinArDiv, cfg, 42);
+    assert.ok(
+      evalSantnerDupSla.willingnessLakhs < santner.fairMarketValueLakhs,
+      `Duplicate SLA AR Santner (${evalSantnerDupSla.willingnessLakhs}) should be discounted below FMV (${santner.fairMarketValueLakhs})`
+    );
+    assert.ok(
+      evalSundarB.willingnessLakhs / Math.max(1, sundar.fairMarketValueLakhs) >
+        evalSantnerDupSla.willingnessLakhs / Math.max(1, santner.fairMarketValueLakhs),
+      `Complementary OFF AR Sundar ratio must beat duplicate SLA AR Santner ratio (${evalSantnerDupSla.willingnessLakhs}/${santner.fairMarketValueLakhs})`
+    );
+    assert.ok(
+      evalTewatiaFresh.willingnessLakhs >= tewatia.eligibility.basePriceLakhs || evalSantnerDupSla.willingnessLakhs > 0,
+      'Duplicate-style AR valuation must not impose rigid hard ban when affordable'
+    );
+
+    // Human CSK remains unrestricted even with multiple identical-style bowling ARs
+    stPaceArDiv.franchises.CSK.squad.push(toAcquired(hardik, 2000), toAcquired(shepherd, 400), toAcquired(stokesAr, 1100));
+    assert.strictEqual(canFranchiseBid(stPaceArDiv.franchises.CSK, 200, omarzai, cfg, null).allowed, true);
+    console.log('   [OK] Bowling All-Rounder Composition Diversity (genuine vs part-timer, duplicate penalty, Pace+Spin & Spin-style complementarity, human exemption) verified.\n');
   }
 
   // 4. Multi-seed full 9-AI + 1-Human auction & Playing XI audits

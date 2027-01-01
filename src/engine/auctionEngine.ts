@@ -36,6 +36,7 @@ import {
   computeFairMarketValueLakhs,
   computePlayerSalaryCapLakhs,
   computePlayerUrgentSalaryCapLakhs,
+  createValuationEvalContext,
   getFranchiseMarqueeRemainingCapLakhs
 } from './valuation.ts';
 import {
@@ -44,7 +45,31 @@ import {
   selectNextAIBidder
 } from './aiAgents.ts';
 
+const MAX_CACHED_PLAYER_MAPS = 16;
+const playerMapCache = new Map<string, Map<string, AuctionPlayer>>();
+
+function getPlayerMapCacheKey(config: AuctionConfig): string {
+  if (!config.venueImpactEnabled) {
+    return `${config.mode}|venue:off`;
+  }
+  const c = config.simulatedConditions;
+  return `${config.mode}|venue:${config.activeVenueId}|${c.enabled ? 1 : 0}|${c.temperatureC}|${c.humidityPct}|${c.rainProbabilityPct}|${c.dewFactor}|${c.windKph}|${c.cloudCoverPct}`;
+}
+
+export function invalidateAuctionPlayerMapCache(): void {
+  playerMapCache.clear();
+}
+
 function buildAuctionPlayerMap(config: AuctionConfig): Map<string, AuctionPlayer> {
+  const key = getPlayerMapCacheKey(config);
+  const cached = playerMapCache.get(key);
+  if (cached) {
+    // Refresh insertion order for simple LRU eviction
+    playerMapCache.delete(key);
+    playerMapCache.set(key, cached);
+    return cached;
+  }
+
   const venue = VENUE_BY_ID[config.activeVenueId];
   const baseList = getCatalogPlayersForMode(config.mode);
   const map = new Map<string, AuctionPlayer>();
@@ -60,6 +85,14 @@ function buildAuctionPlayerMap(config: AuctionConfig): Map<string, AuctionPlayer
     );
     map.set(p.id, { ...p, salaryCapLakhs, urgentSalaryCapLakhs, fairMarketValueLakhs: fmv });
   }
+
+  if (playerMapCache.size >= MAX_CACHED_PLAYER_MAPS) {
+    const oldestKey = playerMapCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      playerMapCache.delete(oldestKey);
+    }
+  }
+  playerMapCache.set(key, map);
   return map;
 }
 
@@ -70,7 +103,8 @@ function createLogEntry(
   type: BidLogEntry['type'],
   franchiseCode: FranchiseCode | null,
   amountLakhs: number | null,
-  message: string
+  message: string,
+  timestampIso?: string
 ): BidLogEntry {
   return {
     id: crypto.randomUUID(),
@@ -81,7 +115,7 @@ function createLogEntry(
     franchiseCode,
     amountLakhs,
     message,
-    timestamp: new Date().toISOString()
+    timestamp: timestampIso ?? new Date().toISOString()
   };
 }
 
@@ -495,26 +529,57 @@ export function createInitialAuctionState(
   return state;
 }
 
-function touchAuctionState(state: AuctionState): void {
+function touchAuctionState(state: AuctionState, timestampIso?: string): void {
   const prev =
     typeof state.stateVersion === 'number' && Number.isFinite(state.stateVersion)
       ? state.stateVersion
       : 0;
   state.stateVersion = prev + 1;
-  state.updatedAt = new Date().toISOString();
+  state.updatedAt = timestampIso ?? new Date().toISOString();
 }
 
+interface RemainingPoolCacheEntry {
+  queueRef: string[];
+  queueLength: number;
+  index: number;
+  playerMap: Map<string, AuctionPlayer>;
+  remaining: AuctionPlayer[];
+}
+
+const remainingPoolCache = new WeakMap<AuctionState, RemainingPoolCacheEntry>();
+
 function getRemainingPoolPlayers(state: AuctionState, playerMap: Map<string, AuctionPlayer>): AuctionPlayer[] {
+  const cached = remainingPoolCache.get(state);
+  if (
+    cached &&
+    cached.queueRef === state.queuePlayerIds &&
+    cached.queueLength === state.queuePlayerIds.length &&
+    cached.index === state.currentPlayerIndex &&
+    cached.playerMap === playerMap
+  ) {
+    return cached.remaining;
+  }
+
   const remaining: AuctionPlayer[] = [];
   for (let i = state.currentPlayerIndex + 1; i < state.queuePlayerIds.length; i++) {
     const p = playerMap.get(state.queuePlayerIds[i]);
     if (p) remaining.push(p);
   }
+  remainingPoolCache.set(state, {
+    queueRef: state.queuePlayerIds,
+    queueLength: state.queuePlayerIds.length,
+    index: state.currentPlayerIndex,
+    playerMap,
+    remaining
+  });
   return remaining;
 }
 
 function appendFeed(state: AuctionState, entry: BidLogEntry): void {
-  state.activityFeed = [entry, ...state.activityFeed].slice(0, 80);
+  state.activityFeed.unshift(entry);
+  if (state.activityFeed.length > 80) {
+    state.activityFeed.length = 80;
+  }
 }
 
 function refreshDynamicModesAndEvaluations(
@@ -523,11 +588,15 @@ function refreshDynamicModesAndEvaluations(
 ): void {
   if (!state.currentPlayer) return;
   const remaining = getRemainingPoolPlayers(state, playerMap);
+  let evalContext: ReturnType<typeof createValuationEvalContext> | undefined;
 
   for (const f of FRANCHISES) {
     const fState = state.franchises[f.code];
     fState.dynamicMode = determineDynamicMode(fState, state.config, remaining.length);
     if (!fState.isHuman) {
+      if (!fState.withdrawnCurrentLot && state.highestBidder !== fState.code && !evalContext) {
+        evalContext = createValuationEvalContext(state.franchises, state.config, remaining);
+      }
       const ev = evaluateFranchiseForLot(
         fState,
         state.currentPlayer,
@@ -540,7 +609,8 @@ function refreshDynamicModesAndEvaluations(
         state.seed,
         state.lotNumber,
         state.countdownSeconds,
-        state.maxCountdownSeconds
+        state.maxCountdownSeconds,
+        evalContext
       );
       state.aiEvaluationsForLot[f.code] = {
         action: ev.action,
@@ -701,6 +771,7 @@ export function applyFranchiseBid(
     lotNumber: state.lotNumber
   };
 
+  const nowIso = new Date().toISOString();
   appendFeed(
     state,
     createLogEntry(
@@ -710,13 +781,14 @@ export function applyFranchiseBid(
       'BID',
       franchiseCode,
       nextBid,
-      `${franchiseCode} bids ${formatLakhs(nextBid)} for ${player.name}.`
+      `${franchiseCode} bids ${formatLakhs(nextBid)} for ${player.name}.`,
+      nowIso
     )
   );
 
   const playerMap = buildAuctionPlayerMap(state.config);
   refreshDynamicModesAndEvaluations(state, playerMap);
-  touchAuctionState(state);
+  touchAuctionState(state, nowIso);
 
   return { state, accepted: true };
 }
@@ -1127,24 +1199,34 @@ export function tickAuctionState(state: AuctionState): AuctionState {
 
   const playerMap = buildAuctionPlayerMap(state.config);
   const remaining = getRemainingPoolPlayers(state, playerMap);
+  let evalContext: ReturnType<typeof createValuationEvalContext> | undefined;
 
   // Evaluate all AI agents
-  const evals = FRANCHISES.filter((f) => !state.franchises[f.code].isHuman).map((f) =>
-    evaluateFranchiseForLot(
-      state.franchises[f.code],
-      player,
-      state.franchises,
-      remaining,
-      state.config,
-      state.currentBidLakhs,
-      state.hasActiveBid,
-      state.highestBidder,
-      state.seed,
-      state.lotNumber,
-      state.countdownSeconds,
-      state.maxCountdownSeconds
-    )
-  );
+  const evals: ReturnType<typeof evaluateFranchiseForLot>[] = [];
+  for (let i = 0; i < FRANCHISES.length; i++) {
+    const fState = state.franchises[FRANCHISES[i].code];
+    if (fState.isHuman) continue;
+    if (!fState.withdrawnCurrentLot && state.highestBidder !== fState.code && !evalContext) {
+      evalContext = createValuationEvalContext(state.franchises, state.config, remaining);
+    }
+    evals.push(
+      evaluateFranchiseForLot(
+        fState,
+        player,
+        state.franchises,
+        remaining,
+        state.config,
+        state.currentBidLakhs,
+        state.hasActiveBid,
+        state.highestBidder,
+        state.seed,
+        state.lotNumber,
+        state.countdownSeconds,
+        state.maxCountdownSeconds,
+        evalContext
+      )
+    );
+  }
 
   for (const ev of evals) {
     state.aiEvaluationsForLot[ev.franchiseCode] = {

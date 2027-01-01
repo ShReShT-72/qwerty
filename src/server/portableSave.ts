@@ -49,6 +49,15 @@ const CURRENT_BY_NORM_NAME = new Map<string, (typeof PLAYER_PROFILES)[number]>(
   PLAYER_PROFILES.map((p) => [normalizePlayerName(p.name), p])
 );
 
+// Verified historical name changes / spelling corrections mapped strictly to their
+// canonical current catalog ID so authentic older saves migrate cleanly instead of
+// being misclassified as removed players. Duplicate-source and conflict checks remain active.
+const HISTORICAL_RENAMED_NORM_NAME_TO_CURRENT_ID = new Map<string, string>([
+  ['auqib dar', 'cat_045'], // Renamed to Auqib Nabi
+  ['william orourke', 'cat_292'], // Respelled to William O'Rourke
+  ['mayank agarawal', 'cat_263'] // Respelled to Mayank Agarwal
+]);
+
 function isPreservedHistoricalId(id: string): boolean {
   return id.startsWith(PRESERVED_HISTORICAL_PLAYER_PREFIX) && id.length > PRESERVED_HISTORICAL_PLAYER_PREFIX.length;
 }
@@ -1116,7 +1125,10 @@ function buildCatalogMigrationPlan(
     }
 
     const normName = resolvedNormNameByOldId.get(oldId)!;
-    const currentProfile = CURRENT_BY_NORM_NAME.get(normName);
+    const aliasedCurrentId = HISTORICAL_RENAMED_NORM_NAME_TO_CURRENT_ID.get(normName);
+    const currentProfile =
+      CURRENT_BY_NORM_NAME.get(normName) ??
+      (aliasedCurrentId ? PLAYER_BY_ID[aliasedCurrentId] : undefined);
 
     if (currentProfile) {
       const prevSource = targetOwnerOldId.get(currentProfile.id);
@@ -1203,14 +1215,27 @@ function applyCatalogMigrationPlan(
   const remapId = (id: string): string => idMap.get(id) ?? id;
   const remapIdList = (ids: string[] | undefined): string[] =>
     (ids ?? []).filter((id) => !droppedRemovedIds.has(id)).map(remapId);
+  const canonicalMigratedName = (newId: string, name: string | undefined | null): string => {
+    if (typeof name !== 'string' || !name) return name ?? '';
+    const aliasedId = HISTORICAL_RENAMED_NORM_NAME_TO_CURRENT_ID.get(normalizePlayerName(name));
+    if (aliasedId && aliasedId === newId && PLAYER_BY_ID[newId]) {
+      return PLAYER_BY_ID[newId].name;
+    }
+    return name;
+  };
 
   if (auction) {
     if (auction.currentPlayer) {
       auction.currentPlayer.id = remapId(auction.currentPlayer.id);
+      auction.currentPlayer.name = canonicalMigratedName(
+        auction.currentPlayer.id,
+        auction.currentPlayer.name
+      );
     }
     for (const sold of auction.soldPlayers ?? []) {
       if (sold?.player) {
         sold.player.id = remapId(sold.player.id);
+        sold.player.name = canonicalMigratedName(sold.player.id, sold.player.name);
       }
     }
     for (const f of FRANCHISES) {
@@ -1218,11 +1243,13 @@ function applyCatalogMigrationPlan(
       if (!team) continue;
       for (const p of team.squad) {
         p.playerId = remapId(p.playerId);
+        p.name = canonicalMigratedName(p.playerId, p.name);
       }
     }
     for (const entry of auction.activityFeed ?? []) {
       if (!entry?.playerId || SYNTHETIC_FEED_IDS.has(entry.playerId)) continue;
       entry.playerId = remapId(entry.playerId);
+      entry.playerName = canonicalMigratedName(entry.playerId, entry.playerName);
     }
 
     const oldQueue = auction.queuePlayerIds ?? [];
@@ -1243,7 +1270,10 @@ function applyCatalogMigrationPlan(
       const tr = auction.setTransition;
       tr.nextSetPreviewPlayers = (tr.nextSetPreviewPlayers ?? [])
         .filter((p) => !droppedRemovedIds.has(p.playerId))
-        .map((p) => ({ ...p, playerId: remapId(p.playerId) }));
+        .map((p) => {
+          const nextId = remapId(p.playerId);
+          return { ...p, playerId: nextId, name: canonicalMigratedName(nextId, p.name) };
+        });
       tr.nextSetPlayerCount = tr.nextSetPreviewPlayers.length > 0
         ? Math.max(tr.nextSetPlayerCount, tr.nextSetPreviewPlayers.length)
         : tr.nextSetPlayerCount;
@@ -1271,6 +1301,7 @@ function applyCatalogMigrationPlan(
       if (!team) continue;
       for (const p of team.squad) {
         p.playerId = remapId(p.playerId);
+        p.name = canonicalMigratedName(p.playerId, p.name);
       }
     }
     season.unsoldPoolIds = remapIdList(season.unsoldPoolIds);
@@ -1293,6 +1324,12 @@ function applyCatalogMigrationPlan(
     for (const fx of season.fixtures ?? []) {
       if (fx.result?.playerOfTheMatchId) {
         fx.result.playerOfTheMatchId = remapId(fx.result.playerOfTheMatchId);
+        if (fx.result.playerOfTheMatchName) {
+          fx.result.playerOfTheMatchName = canonicalMigratedName(
+            fx.result.playerOfTheMatchId,
+            fx.result.playerOfTheMatchName
+          );
+        }
       }
       if (fx.preparation) {
         remapSelection(fx.preparation.homeSelection);
@@ -1302,11 +1339,19 @@ function applyCatalogMigrationPlan(
         const ms = fx.matchState;
         if (ms.result?.playerOfTheMatchId) {
           ms.result.playerOfTheMatchId = remapId(ms.result.playerOfTheMatchId);
+          if (ms.result.playerOfTheMatchName) {
+            ms.result.playerOfTheMatchName = canonicalMigratedName(
+              ms.result.playerOfTheMatchId,
+              ms.result.playerOfTheMatchName
+            );
+          }
         }
         for (const sub of [ms.impactSubUsed?.home, ms.impactSubUsed?.away]) {
           if (!sub) continue;
           sub.subInPlayerId = remapId(sub.subInPlayerId);
+          sub.subInPlayerName = canonicalMigratedName(sub.subInPlayerId, sub.subInPlayerName);
           sub.replacedPlayerId = remapId(sub.replacedPlayerId);
+          sub.replacedPlayerName = canonicalMigratedName(sub.replacedPlayerId, sub.replacedPlayerName);
         }
         for (const pd of [ms.pendingDecision, ms.impactPreviousState?.pendingDecision]) {
           if (!pd) continue;
@@ -1328,26 +1373,33 @@ function applyCatalogMigrationPlan(
           if (inn.lastOverBowlerId) inn.lastOverBowlerId = remapId(inn.lastOverBowlerId);
           for (const bat of inn.battingCard ?? []) {
             bat.playerId = remapId(bat.playerId);
+            bat.name = canonicalMigratedName(bat.playerId, bat.name);
             if (bat.bowlerId) bat.bowlerId = remapId(bat.bowlerId);
             if (bat.fielderId) bat.fielderId = remapId(bat.fielderId);
           }
           for (const bowl of inn.bowlingCard ?? []) {
             bowl.playerId = remapId(bowl.playerId);
+            bowl.name = canonicalMigratedName(bowl.playerId, bowl.name);
           }
           for (const fow of inn.fallOfWickets ?? []) {
             fow.batterId = remapId(fow.batterId);
+            fow.batterName = canonicalMigratedName(fow.batterId, fow.batterName);
           }
           for (const ev of inn.deliveries ?? []) {
             ev.strikerId = remapId(ev.strikerId);
+            ev.strikerName = canonicalMigratedName(ev.strikerId, ev.strikerName);
             ev.nonStrikerId = remapId(ev.nonStrikerId);
             ev.bowlerId = remapId(ev.bowlerId);
+            ev.bowlerName = canonicalMigratedName(ev.bowlerId, ev.bowlerName);
             if (ev.dismissedPlayerId) ev.dismissedPlayerId = remapId(ev.dismissedPlayerId);
             if (ev.fielderId) ev.fielderId = remapId(ev.fielderId);
           }
           for (const ev of inn.currentOverEvents ?? []) {
             ev.strikerId = remapId(ev.strikerId);
+            ev.strikerName = canonicalMigratedName(ev.strikerId, ev.strikerName);
             ev.nonStrikerId = remapId(ev.nonStrikerId);
             ev.bowlerId = remapId(ev.bowlerId);
+            ev.bowlerName = canonicalMigratedName(ev.bowlerId, ev.bowlerName);
             if (ev.dismissedPlayerId) ev.dismissedPlayerId = remapId(ev.dismissedPlayerId);
             if (ev.fielderId) ev.fielderId = remapId(ev.fielderId);
           }
@@ -1365,6 +1417,7 @@ function applyCatalogMigrationPlan(
     ]) {
       for (const row of bucket ?? []) {
         row.playerId = remapId(row.playerId);
+        row.playerName = canonicalMigratedName(row.playerId, row.playerName);
       }
     }
   }

@@ -652,7 +652,7 @@ async function runSuiteB_PlayerPoolVerification(baseUrl: string, tempDataDir: st
   assert.strictEqual(catRes.status, 200);
   const expectedPlayerCount = PLAYER_PROFILES.length;
   const expectedSetCount = SET_ORDER.length;
-  assert.strictEqual(expectedPlayerCount, 544, 'Authoritative catalog must have 544 players');
+  assert.strictEqual(expectedPlayerCount, 545, 'Authoritative catalog must have 545 players');
   assert.strictEqual(expectedSetCount, 48, 'Authoritative catalog must have 48 sets');
   assert.strictEqual(catRes.json.players.length, expectedPlayerCount, `Catalog must return ${expectedPlayerCount} players`);
   assert.ok(

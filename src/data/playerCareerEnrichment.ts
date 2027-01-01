@@ -633,9 +633,30 @@ export const PLAYER_CAREER_ENRICHMENT: Record<string, PlayerCareerEnrichmentReco
   },
   "p_ben_stokes": {
     "dateOfBirth": "1991-06-04",
-    "formatStats": null,
+    "formatStats": {
+      "ipl": {
+        "batting": {"matches":45,"innings":44,"runs":935,"highestScore":"107*","battingAvg":24.61,"strikeRate":133.95,"centuries":2,"halfCenturies":2,"fours":81,"sixes":32},
+        "bowling": {"matches":45,"innings":38,"wickets":28,"bowlingAvg":35.43,"economy":8.64,"bowlingStrikeRate":24.61,"bestBowling":"3/15","fiveWickets":0}
+      },
+      "t20": {
+        "batting": {"matches":43,"innings":36,"runs":585,"highestScore":"52*","battingAvg":21.67,"strikeRate":128.01,"centuries":0,"halfCenturies":1,"fours":42,"sixes":22},
+        "bowling": {"matches":43,"innings":36,"wickets":26,"bowlingAvg":32.92,"economy":8.39,"bowlingStrikeRate":23.54,"bestBowling":"3/26","fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":114,"innings":99,"runs":3463,"highestScore":"182","battingAvg":41.23,"strikeRate":95.69,"centuries":5,"halfCenturies":24,"fours":282,"sixes":109},
+        "bowling": {"matches":114,"innings":88,"wickets":74,"bowlingAvg":42.39,"economy":6.05,"bowlingStrikeRate":42.03,"bestBowling":"5/61","fiveWickets":1}
+      },
+      "test": {
+        "batting": {"matches":122,"innings":220,"runs":7273,"highestScore":"258","battingAvg":34.47,"strikeRate":58.53,"centuries":14,"halfCenturies":37,"fours":833,"sixes":138},
+        "bowling": {"matches":122,"innings":182,"wickets":252,"bowlingAvg":30.98,"economy":3.33,"bowlingStrikeRate":55.89,"bestBowling":"6/22","fiveWickets":6}
+      }
+    },
     "iplFranchiseHistory": ["RR", "CSK"],
-    "iplFranchiseStints": [],
+    "iplFranchiseStints": [
+      {"franchiseCode":"RPS","franchiseName":"Rising Pune Supergiant","seasons":[2017],"matches":12},
+      {"franchiseCode":"RR","franchiseName":"Rajasthan Royals","seasons":[2018,2019,2020,2021],"matches":31},
+      {"franchiseCode":"CSK","franchiseName":"Chennai Super Kings","seasons":[2023],"matches":2}
+    ],
     "profileAuditStatus": "VERIFIED"
   },
   "p_baba_indrajith": {
@@ -865,6 +886,47 @@ export const PLAYER_CAREER_ENRICHMENT: Record<string, PlayerCareerEnrichmentReco
     },
     "iplFranchiseHistory": [],
     "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_jayden_seales": {
+    "dateOfBirth": "2001-09-10",
+    "formatStats": {
+      "ipl": null,
+      "t20": {
+        "batting": {"matches":9,"innings":3,"runs":7,"highestScore":"4*","battingAvg":7,"strikeRate":116.67,"centuries":0,"halfCenturies":0,"fours":0,"sixes":0},
+        "bowling": {"matches":9,"innings":9,"wickets":7,"bowlingAvg":44.42,"economy":10.36,"bowlingStrikeRate":25.71,"bestBowling":"3/32","fiveWickets":0}
+      },
+      "odi": {
+        "batting": {"matches":36,"innings":14,"runs":70,"highestScore":"29*","battingAvg":8.75,"strikeRate":61.4,"centuries":0,"halfCenturies":0,"fours":6,"sixes":2},
+        "bowling": {"matches":36,"innings":35,"wickets":48,"bowlingAvg":32.1,"economy":5.94,"bowlingStrikeRate":32.4,"bestBowling":"6/18","fiveWickets":1}
+      },
+      "test": {
+        "batting": {"matches":32,"innings":51,"runs":266,"highestScore":"32","battingAvg":8.31,"strikeRate":40.06,"centuries":0,"halfCenturies":0,"fours":28,"sixes":6},
+        "bowling": {"matches":32,"innings":59,"wickets":113,"bowlingAvg":26.14,"economy":3.34,"bowlingStrikeRate":46.96,"bestBowling":"6/61","fiveWickets":4}
+      }
+    },
+    "iplFranchiseHistory": [],
+    "iplFranchiseStints": [],
+    "profileAuditStatus": "VERIFIED"
+  },
+  "p_chris_green": {
+    "dateOfBirth": "1993-10-01",
+    "formatStats": {
+      "ipl": {
+        "batting": {"matches":1,"innings":0,"runs":null,"highestScore":null,"battingAvg":null,"strikeRate":null,"centuries":null,"halfCenturies":null,"fours":null,"sixes":null},
+        "bowling": {"matches":1,"innings":1,"wickets":0,"bowlingAvg":null,"economy":8.47,"bowlingStrikeRate":null,"bestBowling":"0/24","fiveWickets":0}
+      },
+      "t20": {
+        "batting": {"matches":1,"innings":1,"runs":2,"highestScore":"2*","battingAvg":null,"strikeRate":66.67,"centuries":0,"halfCenturies":0,"fours":0,"sixes":0},
+        "bowling": {"matches":1,"innings":1,"wickets":0,"bowlingAvg":null,"economy":9,"bowlingStrikeRate":null,"bestBowling":"0/36","fiveWickets":0}
+      },
+      "odi": null,
+      "test": null
+    },
+    "iplFranchiseHistory": ["KKR"],
+    "iplFranchiseStints": [
+      {"franchiseCode":"KKR","franchiseName":"Kolkata Knight Riders","seasons":[2020],"matches":1}
+    ],
     "profileAuditStatus": "VERIFIED"
   }
 };

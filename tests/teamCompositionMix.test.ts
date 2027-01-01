@@ -386,10 +386,11 @@ async function main(): Promise<void> {
     accelerateAuctionWithAI(auc, true);
     const season = buildSeasonSnapshotFromAuction(auc, 'Compliance Check Season');
 
-    // Remove 2 WKs from CSK and put them back in unsoldPoolIds to verify blocking compliance & autoResolve
+    // Remove enough WKs from CSK to drop below 3 WKs and put them back in unsoldPoolIds to verify blocking compliance & autoResolve
     const csk = season.franchises.CSK;
-    const removedWKs = csk.squad.filter((p) => p.role === 'Wicketkeeper Batter').slice(0, 2);
-    assert.strictEqual(removedWKs.length, 2);
+    const allCskWks = csk.squad.filter((p) => p.role === 'Wicketkeeper Batter');
+    const removedWKs = allCskWks.slice(0, Math.max(2, allCskWks.length - 2));
+    assert.ok(removedWKs.length >= 2 && allCskWks.length - removedWKs.length < 3);
     const removedIds = new Set(removedWKs.map((p) => p.playerId));
     csk.squad = csk.squad.filter((p) => !removedIds.has(p.playerId));
     csk.purseRemainingLakhs += removedWKs.reduce((s, p) => s + p.purchasePriceLakhs, 0);

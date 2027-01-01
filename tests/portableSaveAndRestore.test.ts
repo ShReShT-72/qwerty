@@ -1176,13 +1176,45 @@ async function main(): Promise<void> {
       const rishadOldId = old519Cand.idByNormName.get('rishad hossain')!;
       assert.ok(rishadOldId.startsWith('cat_'));
 
-      // Reverse map current ID -> old 519p-48s ID to construct an authentic historical 519p-48s save
-      const toOld519Id = (currentId: string): string => {
+      const HISTORICAL_OLD_NAME_BY_CURRENT_NORM = new Map<string, { oldName: string; currentName: string }>([
+        ['auqib nabi', { oldName: 'Auqib Dar', currentName: 'Auqib Nabi' }],
+        ["william o'rourke", { oldName: 'William Orourke', currentName: "William O'Rourke" }],
+        ['mayank agarwal', { oldName: 'Mayank Agarawal', currentName: 'Mayank Agarwal' }]
+      ]);
+      const CURRENT_NORM_BY_HISTORICAL_NORM = new Map<string, string>(
+        Array.from(HISTORICAL_OLD_NAME_BY_CURRENT_NORM.entries()).map(([curNorm, v]) => [
+          normalizePlayerName(v.oldName),
+          curNorm
+        ])
+      );
+      const canonicalCurrentNorm = (name: string): string => {
+        const n = normalizePlayerName(name);
+        return CURRENT_NORM_BY_HISTORICAL_NORM.get(n) ?? n;
+      };
+      const lookupHistoricalId = (cand: typeof old519Cand, currentId: string): string => {
         if (currentId === 'cur_rishad_synth') return rishadOldId;
         const curProfile = PLAYER_BY_ID[currentId];
         if (!curProfile) return currentId;
-        return old519Cand.idByNormName.get(normalizePlayerName(curProfile.name)) ?? currentId;
+        const curNorm = normalizePlayerName(curProfile.name);
+        const direct = cand.idByNormName.get(curNorm);
+        if (direct) return direct;
+        const hist = HISTORICAL_OLD_NAME_BY_CURRENT_NORM.get(curNorm);
+        if (hist) {
+          const aliased = cand.idByNormName.get(normalizePlayerName(hist.oldName));
+          if (aliased) return aliased;
+        }
+        return currentId;
       };
+      const rewriteHistoricalPlayerNames = <T,>(saveObj: T): T => {
+        let json = JSON.stringify(saveObj);
+        for (const { currentName, oldName } of HISTORICAL_OLD_NAME_BY_CURRENT_NORM.values()) {
+          json = json.replaceAll(JSON.stringify(currentName), JSON.stringify(oldName));
+        }
+        return JSON.parse(json) as T;
+      };
+
+      // Reverse map current ID -> old 519p-48s ID to construct an authentic historical 519p-48s save
+      const toOld519Id = (currentId: string): string => lookupHistoricalId(old519Cand, currentId);
 
       const sanitizeSaveForPrePrasadCatalog = (source: PortableGameSaveFile): PortableGameSaveFile => {
         let current = structuredClone(source);
@@ -1206,7 +1238,20 @@ async function main(): Promise<void> {
           'p_taskin_ahmed',
           'p_keemo_paul',
           'p_mahli_beardman',
-          'p_jordan_hermann'
+          'p_jordan_hermann',
+          'p_aaryavir_sehwag',
+          'p_shaik_rasheed',
+          'p_yash_rathod',
+          'p_aryan_juyal',
+          'p_jayden_seales',
+          'p_arzan_nagwaswalla',
+          'p_deepesh_devendran',
+          'p_karthik_b_nair',
+          'p_chris_green',
+          'p_lance_morris',
+          'p_balasubramaniam_sachin',
+          'p_nikin_jose',
+          'p_mohit_ulva'
         ];
         const futureIdSet = new Set(futureIds);
         for (const futureId of futureIds) {
@@ -1453,8 +1498,10 @@ async function main(): Promise<void> {
       };
 
       // 26a: Historical 519p-48s save with Rishad Hossain unbought (pruned from unsoldPoolIds) & shifted cat_### remapped accurately
-      const old519UnboughtSave = structuredClone(baseFor519);
+      let old519UnboughtSave = structuredClone(baseFor519);
       mapSaveBackTo519(old519UnboughtSave, false);
+      old519UnboughtSave = rewriteHistoricalPlayerNames(old519UnboughtSave);
+      old519UnboughtSave.metadata.checksumSha256 = computePortableSaveChecksum(old519UnboughtSave);
       const old519UnboughtOriginalCopy = structuredClone(old519UnboughtSave);
       const r26a = await previewAndRestoreSave(srvAfterWipe.baseUrl, old519UnboughtSave, 'NEW_GAME');
       assert.deepStrictEqual(old519UnboughtSave, old519UnboughtOriginalCopy, 'Original 519p-48s save must remain unmutated');
@@ -1464,7 +1511,7 @@ async function main(): Promise<void> {
           assert.ok(p.playerId in PLAYER_BY_ID, `Expected ${p.name} (${p.playerId}) in current catalog`);
           assert.strictEqual(
             normalizePlayerName(PLAYER_BY_ID[p.playerId].name),
-            normalizePlayerName(p.name),
+            canonicalCurrentNorm(p.name),
             `Shifted ID ${p.playerId} must point to true player ${p.name}, not ${PLAYER_BY_ID[p.playerId].name}`
           );
         }
@@ -1487,8 +1534,10 @@ async function main(): Promise<void> {
       );
 
       // 26b: Historical 519p-48s save where Rishad Hossain IS owned in CSK squad -> preserved cleanly under hist_rishad_hossain without colliding with cat_294!
-      const old519OwnedRishadSave = structuredClone(baseFor519);
+      let old519OwnedRishadSave = structuredClone(baseFor519);
       mapSaveBackTo519(old519OwnedRishadSave, true);
+      old519OwnedRishadSave = rewriteHistoricalPlayerNames(old519OwnedRishadSave);
+      old519OwnedRishadSave.metadata.checksumSha256 = computePortableSaveChecksum(old519OwnedRishadSave);
       const r26b = await previewAndRestoreSave(srvAfterWipe.baseUrl, old519OwnedRishadSave, 'NEW_GAME');
       const restoredRishad = r26b.restore.season!.franchises.CSK.squad.find(
         (p) => normalizePlayerName(p.name) === 'rishad hossain'
@@ -1535,7 +1584,7 @@ async function main(): Promise<void> {
         for (const p of team.squad) {
           assert.strictEqual(
             normalizePlayerName(PLAYER_BY_ID[p.playerId].name),
-            normalizePlayerName(p.name)
+            canonicalCurrentNorm(p.name)
           );
         }
       }
@@ -1569,6 +1618,28 @@ async function main(): Promise<void> {
       const countAfterAmbig = (await reqJson<{ seasons: any[] }>(srvAfterWipe.baseUrl, '/api/seasons')).json.seasons.length;
       assert.strictEqual(countAfterAmbig, countBeforeAmbig, 'Rejected ambiguous restore must not modify existing games');
 
+      // 26d-conflict: Conflicting identities for the same ID (cat_045: Anshul Kamboj vs Auqib Nabi) MUST still be rejected
+      const conflictCat045Save = structuredClone(old519UnboughtSave);
+      if (conflictCat045Save.season) {
+        const sq = Object.values(conflictCat045Save.season.franchises).flatMap((t) => t.squad);
+        const firstP = sq[0];
+        const secondP = sq[1];
+        assert.ok(firstP && secondP);
+        firstP.playerId = 'cat_045';
+        firstP.name = 'Anshul Kamboj';
+        secondP.playerId = 'cat_045';
+        secondP.name = 'Auqib Nabi';
+      }
+      conflictCat045Save.metadata.checksumSha256 = computePortableSaveChecksum(conflictCat045Save);
+      const conflictRes = await reqJson(srvAfterWipe.baseUrl, '/api/portable-saves/restore', {
+        method: 'POST',
+        body: JSON.stringify({ save: conflictCat045Save, mode: 'NEW_GAME' })
+      });
+      assert.strictEqual(conflictRes.status, 400);
+      assert.match(String(conflictRes.json.error), /conflicting player identities.*cat_045/i);
+      const countAfterConflict = (await reqJson<{ seasons: any[] }>(srvAfterWipe.baseUrl, '/api/seasons')).json.seasons.length;
+      assert.strictEqual(countAfterConflict, countBeforeAmbig, 'Rejected conflicting-ID restore must not modify existing games');
+
       // 26e: Current 516p-46s save restores cleanly alongside migrated older saves
       const current516Restore = await previewAndRestoreSave(srvAfterWipe.baseUrl, finalCompletedSave.save, 'NEW_GAME');
       assert.strictEqual(current516Restore.preview.migrationNotes.length, 0);
@@ -1586,12 +1657,8 @@ async function main(): Promise<void> {
       assert.ok(old518Cand, 'Expected historical 518p-46s candidate containing Mitchell Marsh and Liam Livingstone');
       const marshOldId = old518Cand.idByNormName.get('mitchell marsh')!;
       const livingstone518Id = old518Cand.idByNormName.get('liam livingstone')!;
-      const old518Save = sanitizeSaveForPrePrasadCatalog(save9.save);
-      const toOld518Id = (currentId: string): string => {
-        const curProfile = PLAYER_BY_ID[currentId];
-        if (!curProfile) return currentId;
-        return old518Cand.idByNormName.get(normalizePlayerName(curProfile.name)) ?? currentId;
-      };
+      let old518Save = sanitizeSaveForPrePrasadCatalog(save9.save);
+      const toOld518Id = (currentId: string): string => lookupHistoricalId(old518Cand, currentId);
       old518Save.metadata.catalogVersion = 'ipl-pool-v2-518p-46s';
       old518Save.playerCatalog = {
         catalogVersion: 'ipl-pool-v2-518p-46s',
@@ -1713,6 +1780,7 @@ async function main(): Promise<void> {
           }
         }
       }
+      old518Save = rewriteHistoricalPlayerNames(old518Save);
       old518Save.metadata.checksumSha256 = computePortableSaveChecksum(old518Save);
       const r26f = await previewAndRestoreSave(srvAfterWipe.baseUrl, old518Save, 'NEW_GAME');
       assert.ok(r26f.preview.migrationNotes.length > 0, '518p-46s restore must report migration notes');
@@ -1725,7 +1793,7 @@ async function main(): Promise<void> {
         for (const p of team.squad) {
           assert.strictEqual(
             normalizePlayerName(PLAYER_BY_ID[p.playerId].name),
-            normalizePlayerName(p.name)
+            canonicalCurrentNorm(p.name)
           );
         }
       }
@@ -1741,12 +1809,8 @@ async function main(): Promise<void> {
       );
       assert.ok(old517Cand, 'Expected historical 517p-46s candidate containing Liam Livingstone');
       const livingstoneOldId = old517Cand.idByNormName.get('liam livingstone')!;
-      const old517Save = sanitizeSaveForPrePrasadCatalog(save9.save);
-      const toOld517Id = (currentId: string): string => {
-        const curProfile = PLAYER_BY_ID[currentId];
-        if (!curProfile) return currentId;
-        return old517Cand.idByNormName.get(normalizePlayerName(curProfile.name)) ?? currentId;
-      };
+      let old517Save = sanitizeSaveForPrePrasadCatalog(save9.save);
+      const toOld517Id = (currentId: string): string => lookupHistoricalId(old517Cand, currentId);
       old517Save.metadata.catalogVersion = 'ipl-pool-v2-517p-46s';
       old517Save.playerCatalog = {
         catalogVersion: 'ipl-pool-v2-517p-46s',
@@ -1866,6 +1930,7 @@ async function main(): Promise<void> {
           }
         }
       }
+      old517Save = rewriteHistoricalPlayerNames(old517Save);
       old517Save.metadata.checksumSha256 = computePortableSaveChecksum(old517Save);
       const r26g = await previewAndRestoreSave(srvAfterWipe.baseUrl, old517Save, 'NEW_GAME');
       assert.ok(r26g.preview.migrationNotes.length > 0, '517p-46s restore must report migration notes');
@@ -1877,7 +1942,7 @@ async function main(): Promise<void> {
         for (const p of team.squad) {
           assert.strictEqual(
             normalizePlayerName(PLAYER_BY_ID[p.playerId].name),
-            normalizePlayerName(p.name)
+            canonicalCurrentNorm(p.name)
           );
         }
       }

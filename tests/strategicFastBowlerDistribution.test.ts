@@ -34,7 +34,8 @@ const EXPECTED_PRIMARY = [
   'Arshdeep Singh',
   'Kagiso Rabada',
   'Mohammad Siraj',
-  'Pat Cummins'
+  'Pat Cummins',
+  'Trent Boult'
 ];
 
 const EXPECTED_SECONDARY = [
@@ -121,7 +122,7 @@ function buildFranchises(
 }
 
 async function main() {
-  console.log('1. Checking primary (9) and secondary (8) fast-bowler pool membership & aliases...');
+  console.log('1. Checking primary (10) and secondary (8) fast-bowler pool membership & aliases...');
   for (const n of EXPECTED_PRIMARY) {
     assert.strictEqual(isStrategicPrimaryFastBowlerName(n), true, `Expected primary: ${n}`);
     assert.strictEqual(isStrategicSecondaryFastBowlerName(n), false, `Must not be secondary: ${n}`);

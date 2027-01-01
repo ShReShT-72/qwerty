@@ -746,21 +746,21 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
     }
   },
   "p_badoni": {
-    "role": "Batting All-rounder",
+    "role": "Batter",
     "battingStyle": "Right-hand bat",
     "bowlingStyle": "Right-arm offbreak",
     "tacticalTags": [
       "Middle Order",
       "Finisher",
-      "Finger Spin"
+      "Part-time Bowl"
     ],
     "attributes": {
       "powerHitting": 82,
       "anchoring": 78,
       "finishing": 84,
       "paceBowling": 5,
-      "spinBowling": 58,
-      "deathBowling": 38,
+      "spinBowling": 36,
+      "deathBowling": 5,
       "fielding": 84,
       "experience": 74,
       "consistency": 80,
@@ -2611,9 +2611,9 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
     }
   },
   "cat_189": {
-    "role": "Fast Bowler",
+    "role": "Bowling All-rounder",
     "battingStyle": "Left-hand bat",
-    "bowlingStyle": "Left-arm fast-medium",
+    "bowlingStyle": "Left-arm fast",
     "age": 32,
     "tacticalTags": [
       "Middle Order",
@@ -2622,7 +2622,7 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
     "attributes": {
       "powerHitting": 84,
       "anchoring": 76,
-      "finishing": 24,
+      "finishing": 78,
       "paceBowling": 80,
       "spinBowling": 5,
       "deathBowling": 58,
@@ -4265,7 +4265,7 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
     }
   },
   "cat_273": {
-    "role": "Batting All-rounder",
+    "role": "Bowling All-rounder",
     "battingStyle": "Left-hand bat",
     "bowlingStyle": "Slow left-arm orthodox",
     "age": 35,
@@ -4279,8 +4279,8 @@ export const PLAYER_PROFILE_CORRECTIONS: Record<string, PlayerProfileCorrection>
       "anchoring": 72,
       "finishing": 64,
       "paceBowling": 5,
-      "spinBowling": 76,
-      "deathBowling": 38,
+      "spinBowling": 79,
+      "deathBowling": 58,
       "fielding": 82,
       "experience": 76,
       "consistency": 78,

@@ -5,7 +5,11 @@ import type {
   FranchiseState
 } from '../shared/types.ts';
 import { canFranchiseBid, formatLakhs, getNextBidAmountLakhs } from './rules.ts';
-import { computeFranchiseWillingness, deterministicUnitNoise } from './valuation.ts';
+import {
+  computeFranchiseWillingness,
+  deterministicUnitNoise,
+  type ValuationEvalContext
+} from './valuation.ts';
 
 export interface AIAgentEvaluation {
   franchiseCode: FranchiseCode;
@@ -46,7 +50,8 @@ export function evaluateFranchiseForLot(
   seed: number,
   lotNumber: number,
   countdownSeconds?: number,
-  maxCountdownSeconds?: number
+  maxCountdownSeconds?: number,
+  evalContext?: ValuationEvalContext
 ): AIAgentEvaluation {
   if (franchise.withdrawnCurrentLot) {
     return {
@@ -84,7 +89,8 @@ export function evaluateFranchiseForLot(
     allFranchises,
     remainingPoolPlayers,
     config,
-    seed
+    seed,
+    evalContext
   );
 
   if (willingnessLakhs === 0 || nextBid > willingnessLakhs) {

@@ -21,6 +21,7 @@ import {
   isEligibleAIWicketkeeper,
   isEligibleAIWicketkeeperSet,
   isLeftHandedBatter,
+  resolvePlayerBowlingStyle,
   scoreLeadershipPairComplementarity
 } from './squadOptimizer.ts';
 
@@ -37,8 +38,18 @@ export function deterministicUnitNoise(seed: number, key: string): number {
   return (hash % 10000) / 10000;
 }
 
+const MAX_PLAYER_KEY_CACHE_SIZE = 2048;
+const playerKeyCache = new Map<string, string>();
+
 function normalizePlayerKey(name: string): string {
-  return name.toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+  const cached = playerKeyCache.get(name);
+  if (cached !== undefined) return cached;
+  const norm = name.toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+  if (playerKeyCache.size >= MAX_PLAYER_KEY_CACHE_SIZE) {
+    playerKeyCache.clear();
+  }
+  playerKeyCache.set(name, norm);
+  return norm;
 }
 
 const SET_3_HIGH_TIER_NAMES = new Set([
@@ -72,6 +83,60 @@ const STRATEGIC_CAPTAINCY_PLAYER_NAMES = new Set([
 
 export function isStrategicCaptaincyCandidateName(name: string): boolean {
   return STRATEGIC_CAPTAINCY_PLAYER_NAMES.has(normalizePlayerKey(name));
+}
+
+const TIER_1_CAPTAINCY_PLAYER_NAMES = new Set([
+  'hardik pandya',
+  'jasprit bumrah',
+  'kl rahul',
+  'pat cummins',
+  'shreyas iyer',
+  'rajat patidar',
+  'sanju samson'
+]);
+
+const TIER_1_CAPTAINCY_PREFERRING_FRANCHISES = new Set<FranchiseCode>([
+  'CSK',
+  'RCB',
+  'MI',
+  'GT'
+]);
+
+export function isTier1CaptaincyCandidateName(name: string): boolean {
+  return TIER_1_CAPTAINCY_PLAYER_NAMES.has(normalizePlayerKey(name));
+}
+
+export function isTier1CaptaincyPreferringFranchise(code: FranchiseCode): boolean {
+  return TIER_1_CAPTAINCY_PREFERRING_FRANCHISES.has(code);
+}
+
+const COMPLEMENTARY_PRIMARY_CAPTAINCY_NAMES = new Set([
+  'axar patel',
+  'suryakumar yadav'
+]);
+
+const COMPLEMENTARY_SECONDARY_CAPTAINCY_NAMES = new Set([
+  'rajat patidar',
+  'ben stokes'
+]);
+
+export function isComplementaryPrimaryCaptainName(name: string): boolean {
+  return COMPLEMENTARY_PRIMARY_CAPTAINCY_NAMES.has(normalizePlayerKey(name));
+}
+
+export function isComplementarySecondaryCaptainName(name: string): boolean {
+  return COMPLEMENTARY_SECONDARY_CAPTAINCY_NAMES.has(normalizePlayerKey(name));
+}
+
+export function hasComplementaryCaptaincyPair(squad: ReadonlyArray<{ name: string }>): boolean {
+  let hasPrimary = false;
+  let hasSecondary = false;
+  for (const p of squad) {
+    if (isComplementaryPrimaryCaptainName(p.name)) hasPrimary = true;
+    if (isComplementarySecondaryCaptainName(p.name)) hasSecondary = true;
+    if (hasPrimary && hasSecondary) return true;
+  }
+  return false;
 }
 
 function getStrategicCaptaincyCount(franchise: FranchiseState): number {
@@ -134,6 +199,63 @@ function isQualitySpinOption(player: AuctionPlayer): boolean {
   return QUALITY_SPIN_SETS.has(player.eligibility.auctionSet) || player.fairMarketValueLakhs >= 220;
 }
 
+export type GenuineBowlingAllRounderStyleKey =
+  | 'SPIN:SLA'
+  | 'SPIN:LEG'
+  | 'SPIN:OFF'
+  | 'SPIN:LWS'
+  | 'SPIN:MIXED'
+  | 'SPIN:OTHER'
+  | 'PACE:RIGHT_FAST'
+  | 'PACE:RIGHT_FAST_MEDIUM'
+  | 'PACE:RIGHT_MEDIUM_FAST'
+  | 'PACE:RIGHT_MEDIUM'
+  | 'PACE:LEFT_FAST'
+  | 'PACE:LEFT_FAST_MEDIUM'
+  | 'PACE:LEFT_MEDIUM_FAST'
+  | 'PACE:LEFT_MEDIUM'
+  | 'PACE:GENERIC_SEAM';
+
+/**
+ * Classifies genuine bowling all-rounders (both Bowling All-rounder and genuine Batting All-rounder >= 55 bowling)
+ * by actual primary bowling style, ignoring batters, wicketkeepers, specialist bowlers, and part-timers (< 55).
+ */
+export function getGenuineBowlingAllRounderStyleKey(
+  player: Parameters<typeof classifyBowlingOption>[0]
+): GenuineBowlingAllRounderStyleKey | null {
+  const bowlCat = classifyBowlingOption(player);
+  if (bowlCat === 'SPIN_ALL_ROUNDER') {
+    const spinCat = getSpinStyleCategory(player);
+    if (spinCat === 'SLA') return 'SPIN:SLA';
+    if (spinCat === 'LEG') return 'SPIN:LEG';
+    if (spinCat === 'OFF') return 'SPIN:OFF';
+    if (spinCat === 'LWS') return 'SPIN:LWS';
+    if (spinCat === 'MIXED') return 'SPIN:MIXED';
+    return 'SPIN:OTHER';
+  }
+  if (bowlCat === 'PACE_ALL_ROUNDER') {
+    const style = resolvePlayerBowlingStyle(player).toLowerCase().trim();
+    const isLeft = /\bleft\b/.test(style);
+    const isRight = /\bright\b/.test(style);
+    if (/\bfast-medium\b/.test(style)) {
+      return isLeft ? 'PACE:LEFT_FAST_MEDIUM' : 'PACE:RIGHT_FAST_MEDIUM';
+    }
+    if (/\bmedium-fast\b/.test(style)) {
+      return isLeft ? 'PACE:LEFT_MEDIUM_FAST' : 'PACE:RIGHT_MEDIUM_FAST';
+    }
+    if (/\bfast\b/.test(style)) {
+      return isLeft ? 'PACE:LEFT_FAST' : 'PACE:RIGHT_FAST';
+    }
+    if (/\bmedium\b/.test(style)) {
+      return isLeft ? 'PACE:LEFT_MEDIUM' : 'PACE:RIGHT_MEDIUM';
+    }
+    if (isRight) return 'PACE:RIGHT_MEDIUM';
+    if (isLeft) return 'PACE:LEFT_MEDIUM';
+    return 'PACE:GENERIC_SEAM';
+  }
+  return null;
+}
+
 const STRATEGIC_PRIMARY_FAST_BOWLER_NAMES = new Set([
   'jasprit bumrah',
   'josh hazlewood',
@@ -144,7 +266,8 @@ const STRATEGIC_PRIMARY_FAST_BOWLER_NAMES = new Set([
   'kagiso rabada',
   'mohammed siraj',
   'mohammad siraj',
-  'pat cummins'
+  'pat cummins',
+  'trent boult'
 ]);
 
 const STRATEGIC_SECONDARY_FAST_BOWLER_NAMES = new Set([
@@ -240,7 +363,7 @@ function getSetValuationPolicy(
     if (norm === 'sai sudharsan') {
       return { mode: 'SET_RANGE', minLakhs: 1000, maxLakhs: 1200, urgentMaxLakhs: 1250 };
     }
-    if (norm === 'deepak chahar' || norm === 'avesh khan' || norm === 'sam curran') {
+    if (norm === 'deepak chahar' || norm === 'avesh khan' || norm === 'sam curran' || norm === 'shai hope') {
       return { mode: 'SET_RANGE', minLakhs: 250, maxLakhs: 400, urgentMaxLakhs: 450 };
     }
     if (player.isOverseas) {
@@ -692,14 +815,453 @@ export function getFranchiseMarqueeRemainingCapLakhs(franchise: FranchiseState):
   return Math.max(0, maxSpendLakhs - getFranchiseMarqueeSpendLakhs(franchise));
 }
 
+interface RemainingPoolSummary {
+  capCount: number;
+  tier1CapCount: number;
+  vcCount: number;
+  complementaryPrimaryCapPool: number;
+  complementarySecondaryCapPool: number;
+  marqueeCapAllCount: number;
+  marqueeCapAllTopSalary: number;
+  marqueeCapDomesticCount: number;
+  marqueeCapDomesticTopSalary: number;
+  marqueeVcAllCount: number;
+  marqueeVcAllTopSalary: number;
+  marqueeVcDomesticCount: number;
+  marqueeVcDomesticTopSalary: number;
+  eligibleAiWks: number;
+  dualRoleVcs: number;
+  nonWkVcs: number;
+  specSpinPool: number;
+  spinArPool: number;
+  paceArPool: number;
+  bowlingArByStyle: Record<string, number>;
+  qualitySpecSpinPool: number;
+  qualitySpinArPool: number;
+  primaryPacerPool: number;
+  secondaryPacerPool: number;
+  wks: number;
+  batters: number;
+  ars: number;
+  pace: number;
+  spin: number;
+  os: number;
+  sub50OS: number;
+  sub75OS: number;
+  sub100OS: number;
+  sub150OS: number;
+  byRole: Record<AuctionPlayer['role'], number>;
+  osByRole: Record<AuctionPlayer['role'], number>;
+}
+
+const remainingPoolSummaryCache = new WeakMap<AuctionPlayer[], RemainingPoolSummary>();
+
+function getRemainingPoolSummary(remainingPoolPlayers: AuctionPlayer[]): RemainingPoolSummary {
+  const cached = remainingPoolSummaryCache.get(remainingPoolPlayers);
+  if (cached) return cached;
+
+  let capCount = 0;
+  let tier1CapCount = 0;
+  let vcCount = 0;
+  let complementaryPrimaryCapPool = 0;
+  let complementarySecondaryCapPool = 0;
+  let marqueeCapAllCount = 0;
+  let marqueeCapAllTopSalary = 0;
+  let marqueeCapDomesticCount = 0;
+  let marqueeCapDomesticTopSalary = 0;
+  let marqueeVcAllCount = 0;
+  let marqueeVcAllTopSalary = 0;
+  let marqueeVcDomesticCount = 0;
+  let marqueeVcDomesticTopSalary = 0;
+  let eligibleAiWks = 0;
+  let dualRoleVcs = 0;
+  let nonWkVcs = 0;
+  let specSpinPool = 0;
+  let spinArPool = 0;
+  let paceArPool = 0;
+  const bowlingArByStyle: Record<string, number> = {};
+  let qualitySpecSpinPool = 0;
+  let qualitySpinArPool = 0;
+  let primaryPacerPool = 0;
+  let secondaryPacerPool = 0;
+  let wks = 0;
+  let batters = 0;
+  let ars = 0;
+  let pace = 0;
+  let spin = 0;
+  let os = 0;
+  let sub50OS = 0;
+  let sub75OS = 0;
+  let sub100OS = 0;
+  let sub150OS = 0;
+  const byRole: Record<AuctionPlayer['role'], number> = {
+    'Batter': 0,
+    'Wicketkeeper Batter': 0,
+    'Batting All-rounder': 0,
+    'Bowling All-rounder': 0,
+    'Fast Bowler': 0,
+    'Spin Bowler': 0
+  };
+  const osByRole: Record<AuctionPlayer['role'], number> = {
+    'Batter': 0,
+    'Wicketkeeper Batter': 0,
+    'Batting All-rounder': 0,
+    'Bowling All-rounder': 0,
+    'Fast Bowler': 0,
+    'Spin Bowler': 0
+  };
+
+  for (let i = 0; i < remainingPoolPlayers.length; i++) {
+    const rp = remainingPoolPlayers[i];
+    const role = rp.role;
+    byRole[role]++;
+    if (role === 'Wicketkeeper Batter') wks++;
+    else if (role === 'Batter') batters++;
+    else if (role === 'Batting All-rounder' || role === 'Bowling All-rounder') ars++;
+    else if (role === 'Fast Bowler') pace++;
+    else if (role === 'Spin Bowler') spin++;
+
+    if (rp.isOverseas) {
+      os++;
+      const base = rp.eligibility?.basePriceLakhs;
+      if (base !== undefined) {
+        if (base <= 50) sub50OS++;
+        if (base <= 75) sub75OS++;
+        if (base <= 100) sub100OS++;
+        if (base <= 150) sub150OS++;
+      }
+      osByRole[role]++;
+    }
+
+    const isCap = isStrategicCaptaincyCandidateName(rp.name);
+    const isVc = isStrategicViceCaptaincyCandidateName(rp.name);
+    const auctionSet = rp.eligibility?.auctionSet;
+    const isMarquee = auctionSet === MARQUEE_SET_NAME;
+    if (isCap) {
+      capCount++;
+      if (isTier1CaptaincyCandidateName(rp.name)) tier1CapCount++;
+      if (isComplementaryPrimaryCaptainName(rp.name)) complementaryPrimaryCapPool++;
+      if (isComplementarySecondaryCaptainName(rp.name)) complementarySecondaryCapPool++;
+      if (isMarquee) {
+        marqueeCapAllCount++;
+        if (rp.salaryCapLakhs > marqueeCapAllTopSalary) marqueeCapAllTopSalary = rp.salaryCapLakhs;
+        if (!rp.isOverseas) {
+          marqueeCapDomesticCount++;
+          if (rp.salaryCapLakhs > marqueeCapDomesticTopSalary) {
+            marqueeCapDomesticTopSalary = rp.salaryCapLakhs;
+          }
+        }
+      }
+    }
+    if (isVc) {
+      vcCount++;
+      if (isMarquee) {
+        marqueeVcAllCount++;
+        if (rp.salaryCapLakhs > marqueeVcAllTopSalary) marqueeVcAllTopSalary = rp.salaryCapLakhs;
+        if (!rp.isOverseas) {
+          marqueeVcDomesticCount++;
+          if (rp.salaryCapLakhs > marqueeVcDomesticTopSalary) {
+            marqueeVcDomesticTopSalary = rp.salaryCapLakhs;
+          }
+        }
+      }
+    }
+
+    const isEligWk = isEligibleAIWicketkeeper(rp);
+    if (isEligWk) eligibleAiWks++;
+    if (isVc) {
+      if (isEligWk) dualRoleVcs++;
+      else nonWkVcs++;
+    }
+
+    const bowlCat = classifyBowlingOption(rp);
+    if (bowlCat === 'SPECIALIST_SPIN') {
+      specSpinPool++;
+      if ((auctionSet && QUALITY_SPIN_SETS.has(auctionSet)) || rp.fairMarketValueLakhs >= 220) {
+        qualitySpecSpinPool++;
+      }
+    } else if (bowlCat === 'SPIN_ALL_ROUNDER') {
+      spinArPool++;
+      if ((auctionSet && QUALITY_SPIN_SETS.has(auctionSet)) || rp.fairMarketValueLakhs >= 220) {
+        qualitySpinArPool++;
+      }
+    } else if (bowlCat === 'PACE_ALL_ROUNDER') {
+      paceArPool++;
+    }
+    const arStyleKey = getGenuineBowlingAllRounderStyleKey(rp);
+    if (arStyleKey) {
+      bowlingArByStyle[arStyleKey] = (bowlingArByStyle[arStyleKey] ?? 0) + 1;
+    }
+
+    if (isStrategicPrimaryFastBowlerName(rp.name)) primaryPacerPool++;
+    if (isStrategicSecondaryFastBowlerName(rp.name)) secondaryPacerPool++;
+  }
+
+  const summary: RemainingPoolSummary = {
+    capCount,
+    tier1CapCount,
+    vcCount,
+    complementaryPrimaryCapPool,
+    complementarySecondaryCapPool,
+    marqueeCapAllCount,
+    marqueeCapAllTopSalary,
+    marqueeCapDomesticCount,
+    marqueeCapDomesticTopSalary,
+    marqueeVcAllCount,
+    marqueeVcAllTopSalary,
+    marqueeVcDomesticCount,
+    marqueeVcDomesticTopSalary,
+    eligibleAiWks,
+    dualRoleVcs,
+    nonWkVcs,
+    specSpinPool,
+    spinArPool,
+    paceArPool,
+    bowlingArByStyle,
+    qualitySpecSpinPool,
+    qualitySpinArPool,
+    primaryPacerPool,
+    secondaryPacerPool,
+    wks,
+    batters,
+    ars,
+    pace,
+    spin,
+    os,
+    sub50OS,
+    sub75OS,
+    sub100OS,
+    sub150OS,
+    byRole,
+    osByRole
+  };
+  remainingPoolSummaryCache.set(remainingPoolPlayers, summary);
+  return summary;
+}
+
+interface FranchiseEvalSummary {
+  counts: ReturnType<typeof getSquadRoleCounts>;
+  reqs: ReturnType<typeof getSquadCompositionRequirements>;
+  advComp: ReturnType<typeof getSquadAdvancedComposition> | null;
+  capPlayers: FranchiseState['squad'];
+  vcPlayers: FranchiseState['squad'];
+  capCount: number;
+  vcCount: number;
+  compPrimaryCapCount: number;
+  compSecondaryCapCount: number;
+  hasEligibleWk: boolean;
+  primaryPacerCount: number;
+  secondaryPacerCount: number;
+  highMarqueeCount: number;
+  captainTagCount: number;
+  bowlingArStyleCounts: Record<string, number>;
+  maxAllowedBidLakhs: number;
+}
+
+export interface ValuationEvalContext {
+  franchiseList: FranchiseState[];
+  byCode: Record<FranchiseCode, FranchiseEvalSummary>;
+  remainingSummary: RemainingPoolSummary;
+  aiFranchisesNeedingCap: number;
+  aiFranchisesNeedingVc: number;
+  aiFranchisesNeedingCompSecondaryCap: number;
+  aiFranchisesNeedingCompPrimaryCap: number;
+  aiFranchisesNeedingEligibleWk: number;
+  aiWithWkNeedingVc: number;
+  aiWithoutWkNeedingVc: number;
+  aiFranchisesNeedingSpecSpin: number;
+  aiFranchisesNeedingSpinAr: number;
+  aiFranchisesNeedingPaceAr: number;
+  aiFranchisesUnderTwoSpin: number;
+  aiFranchisesNeedingPrimaryPacer: number;
+  aiFranchisesNeedingSecondaryFallback: number;
+  totalSecondaryFallbackSlotsNeeded: number;
+  totalLeagueWkNeed: number;
+  totalLeagueBatNeed: number;
+  totalLeagueArNeed: number;
+  totalLeaguePaceNeed: number;
+  totalLeagueSpinNeed: number;
+  totalLeagueBowlerNeed: number;
+  totalLeagueOsNeed: number;
+  leagueAvgPurse: number;
+}
+
+export function createValuationEvalContext(
+  allFranchises: Record<FranchiseCode, FranchiseState>,
+  config: AuctionConfig,
+  remainingPoolPlayers: AuctionPlayer[]
+): ValuationEvalContext {
+  const franchiseList = Object.values(allFranchises);
+  const byCode = {} as Record<FranchiseCode, FranchiseEvalSummary>;
+  const targetOverseas = Math.min(config.maxOverseas, config.minSquadSize);
+
+  let aiFranchisesNeedingCap = 0;
+  let aiFranchisesNeedingVc = 0;
+  let aiFranchisesNeedingCompSecondaryCap = 0;
+  let aiFranchisesNeedingCompPrimaryCap = 0;
+  let aiFranchisesNeedingEligibleWk = 0;
+  let aiWithWkNeedingVc = 0;
+  let aiWithoutWkNeedingVc = 0;
+  let aiFranchisesNeedingSpecSpin = 0;
+  let aiFranchisesNeedingSpinAr = 0;
+  let aiFranchisesNeedingPaceAr = 0;
+  let aiFranchisesUnderTwoSpin = 0;
+  let aiFranchisesNeedingPrimaryPacer = 0;
+  let aiFranchisesNeedingSecondaryFallback = 0;
+  let totalSecondaryFallbackSlotsNeeded = 0;
+  let totalLeagueWkNeed = 0;
+  let totalLeagueBatNeed = 0;
+  let totalLeagueArNeed = 0;
+  let totalLeaguePaceNeed = 0;
+  let totalLeagueSpinNeed = 0;
+  let totalLeagueBowlerNeed = 0;
+  let totalLeagueOsNeed = 0;
+  let totalPurse = 0;
+
+  for (let i = 0; i < franchiseList.length; i++) {
+    const f = franchiseList[i];
+    totalPurse += f.purseRemainingLakhs;
+    const counts = getSquadRoleCounts(f.squad);
+    const reqs = getSquadCompositionRequirements(f.code, config);
+    const advComp = !f.isHuman ? getSquadAdvancedComposition(f.squad) : null;
+
+    const capPlayers: FranchiseState['squad'] = [];
+    const vcPlayers: FranchiseState['squad'] = [];
+    let compPrimaryCapCount = 0;
+    let compSecondaryCapCount = 0;
+    let primaryPacerCount = 0;
+    let secondaryPacerCount = 0;
+    let highMarqueeCount = 0;
+    let captainTagCount = 0;
+    const bowlingArStyleCounts: Record<string, number> = {};
+
+    for (let j = 0; j < f.squad.length; j++) {
+      const sq = f.squad[j];
+      if (isStrategicCaptaincyCandidateName(sq.name)) {
+        capPlayers.push(sq);
+        if (isComplementaryPrimaryCaptainName(sq.name)) compPrimaryCapCount++;
+        if (isComplementarySecondaryCaptainName(sq.name)) compSecondaryCapCount++;
+      }
+      if (isStrategicViceCaptaincyCandidateName(sq.name)) vcPlayers.push(sq);
+      if (isStrategicPrimaryFastBowlerName(sq.name)) primaryPacerCount++;
+      if (isStrategicSecondaryFastBowlerName(sq.name)) secondaryPacerCount++;
+      if (sq.purchasePriceLakhs >= 1800) highMarqueeCount++;
+      if (sq.tacticalTags.includes('Captaincy')) captainTagCount++;
+      if (!f.isHuman) {
+        const arStyle = getGenuineBowlingAllRounderStyleKey(sq);
+        if (arStyle) {
+          bowlingArStyleCounts[arStyle] = (bowlingArStyleCounts[arStyle] ?? 0) + 1;
+        }
+      }
+    }
+
+    const capCount = capPlayers.length;
+    const vcCount = vcPlayers.length;
+    const hasEligibleWk = advComp ? advComp.eligibleWkCount >= 1 : f.squad.some((sq) => isEligibleAIWicketkeeper(sq));
+
+    byCode[f.code] = {
+      counts,
+      reqs,
+      advComp,
+      capPlayers,
+      vcPlayers,
+      capCount,
+      vcCount,
+      compPrimaryCapCount,
+      compSecondaryCapCount,
+      hasEligibleWk,
+      primaryPacerCount,
+      secondaryPacerCount,
+      highMarqueeCount,
+      captainTagCount,
+      bowlingArStyleCounts,
+      maxAllowedBidLakhs: getMaxAllowedBidForFranchise(f, config)
+    };
+
+    if (f.squad.length < config.maxSquadSize) {
+      totalLeagueWkNeed += Math.max(0, reqs.minWicketkeepers - counts.wicketkeepers);
+      totalLeagueBatNeed += Math.max(0, reqs.minBatters - counts.batters);
+      totalLeagueArNeed += Math.max(0, reqs.minAllRounders - counts.allRounders);
+      const fPace = Math.max(0, reqs.minPaceBowlers - counts.purePaceBowlers);
+      const fSpin = Math.max(0, reqs.minSpinBowlers - counts.pureSpinBowlers);
+      const fFlex = Math.max(0, reqs.minSpecialistBowlers - counts.specialistBowlers - fPace - fSpin);
+      totalLeaguePaceNeed += fPace;
+      totalLeagueSpinNeed += fSpin;
+      totalLeagueBowlerNeed += fPace + fSpin + fFlex;
+      totalLeagueOsNeed += Math.max(0, targetOverseas - f.analysis.overseasCount);
+
+      if (!f.isHuman && advComp) {
+        if (capCount === 0) aiFranchisesNeedingCap++;
+        if (compPrimaryCapCount >= 1 && compSecondaryCapCount === 0) {
+          aiFranchisesNeedingCompSecondaryCap++;
+        }
+        if (compSecondaryCapCount >= 1 && compPrimaryCapCount === 0) {
+          aiFranchisesNeedingCompPrimaryCap++;
+        }
+        if (vcCount === 0) {
+          aiFranchisesNeedingVc++;
+          if (hasEligibleWk) aiWithWkNeedingVc++;
+          else aiWithoutWkNeedingVc++;
+        }
+        if (!hasEligibleWk) aiFranchisesNeedingEligibleWk++;
+        if (advComp.specialistSpinCount === 0) aiFranchisesNeedingSpecSpin++;
+        if (advComp.spinAllRounderCount === 0) aiFranchisesNeedingSpinAr++;
+        if (advComp.paceAllRounderCount === 0) aiFranchisesNeedingPaceAr++;
+        if (advComp.genuineSpinCount < 2) aiFranchisesUnderTwoSpin++;
+        if (primaryPacerCount === 0) {
+          aiFranchisesNeedingPrimaryPacer++;
+          if (secondaryPacerCount < 2) {
+            aiFranchisesNeedingSecondaryFallback++;
+            totalSecondaryFallbackSlotsNeeded += 2 - secondaryPacerCount;
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    franchiseList,
+    byCode,
+    remainingSummary: getRemainingPoolSummary(remainingPoolPlayers),
+    aiFranchisesNeedingCap,
+    aiFranchisesNeedingVc,
+    aiFranchisesNeedingCompSecondaryCap,
+    aiFranchisesNeedingCompPrimaryCap,
+    aiFranchisesNeedingEligibleWk,
+    aiWithWkNeedingVc,
+    aiWithoutWkNeedingVc,
+    aiFranchisesNeedingSpecSpin,
+    aiFranchisesNeedingSpinAr,
+    aiFranchisesNeedingPaceAr,
+    aiFranchisesUnderTwoSpin,
+    aiFranchisesNeedingPrimaryPacer,
+    aiFranchisesNeedingSecondaryFallback,
+    totalSecondaryFallbackSlotsNeeded,
+    totalLeagueWkNeed,
+    totalLeagueBatNeed,
+    totalLeagueArNeed,
+    totalLeaguePaceNeed,
+    totalLeagueSpinNeed,
+    totalLeagueBowlerNeed,
+    totalLeagueOsNeed,
+    leagueAvgPurse: totalPurse / 10
+  };
+}
+
 export function computeFranchiseWillingness(
   franchise: FranchiseState,
   player: AuctionPlayer,
   allFranchises: Record<FranchiseCode, FranchiseState>,
   remainingPoolPlayers: AuctionPlayer[],
   config: AuctionConfig,
-  seed: number
+  seed: number,
+  evalContext?: ValuationEvalContext
 ): FranchiseWillingnessResult {
+  const ctx = evalContext ?? createValuationEvalContext(allFranchises, config, remainingPoolPlayers);
+  const selfSummary = ctx.byCode[franchise.code];
+  const rem = ctx.remainingSummary;
+  const franchiseList = ctx.franchiseList;
+
   const marqueeRemainingCapLakhs =
     player.eligibility.auctionSet === MARQUEE_SET_NAME
       ? getFranchiseMarqueeRemainingCapLakhs(franchise)
@@ -723,9 +1285,9 @@ export function computeFranchiseWillingness(
   // 1. Squad needs & role gap evaluation
   const analysis = franchise.analysis;
   const quotas = strategy.targetRoleQuotas;
-  const counts = getSquadRoleCounts(franchise.squad);
-  const reqs = getSquadCompositionRequirements(franchise.code, config);
-  const advComp = !franchise.isHuman ? getSquadAdvancedComposition(franchise.squad) : null;
+  const counts = selfSummary.counts;
+  const reqs = selfSummary.reqs;
+  const advComp = selfSummary.advComp;
   const playerIsEligibleAiWk = !franchise.isHuman && isEligibleAIWicketkeeper(player);
   const playerBowlCat = !franchise.isHuman ? classifyBowlingOption(player) : 'NONE';
   const playerSpinStyle = !franchise.isHuman ? getSpinStyleCategory(player) : null;
@@ -739,16 +1301,22 @@ export function computeFranchiseWillingness(
     : isVcTarget
       ? 'VC'
       : null;
-  const isPriorityLeadershipTarget = activeLeadershipCategory !== null;
 
-  const ownCapPlayers = franchise.squad.filter((p) =>
-    isStrategicCaptaincyCandidateName(p.name)
-  );
-  const ownVcPlayers = franchise.squad.filter((p) =>
-    isStrategicViceCaptaincyCandidateName(p.name)
-  );
-  const ownCapCount = ownCapPlayers.length;
-  const ownVcCount = ownVcPlayers.length;
+  const ownCapPlayers = selfSummary.capPlayers;
+  const ownVcPlayers = selfSummary.vcPlayers;
+  const ownCapCount = selfSummary.capCount;
+  const ownVcCount = selfSummary.vcCount;
+  const ownEligibleWkCount = advComp?.eligibleWkCount ?? 0;
+  // Never block an AI team that still has 0 eligible WKs from pursuing a Marquee/Set-1 WK just because it already holds 2 VCs;
+  // evaluate that dual-role player solely on unfilled primary WK need without any VC leadership bonus.
+  const suppressVcLeadershipForUnfilledWk =
+    !franchise.isHuman &&
+    activeLeadershipCategory === 'VC' &&
+    ownVcCount >= 2 &&
+    playerIsEligibleAiWk &&
+    ownEligibleWkCount === 0;
+  const isPriorityLeadershipTarget =
+    activeLeadershipCategory !== null && !suppressVcLeadershipForUnfilledWk;
   const ownLeadershipCount =
     activeLeadershipCategory === 'CAP'
       ? ownCapCount
@@ -756,16 +1324,13 @@ export function computeFranchiseWillingness(
         ? ownVcCount
         : 0;
   const applyAiLeadershipStrategy = !franchise.isHuman;
+  const playerIsTier1Cap =
+    applyAiLeadershipStrategy && isTier1CaptaincyCandidateName(player.name);
+  const isTier1PrefFranchise =
+    applyAiLeadershipStrategy && isTier1CaptaincyPreferringFranchise(franchise.code);
 
-  let aiFranchisesNeedingCap = 0;
-  let aiFranchisesNeedingVc = 0;
-  if (applyAiLeadershipStrategy) {
-    for (const f of Object.values(allFranchises)) {
-      if (f.isHuman || f.squad.length >= config.maxSquadSize) continue;
-      if (getStrategicCaptaincyCount(f) === 0) aiFranchisesNeedingCap++;
-      if (getStrategicViceCaptaincyCount(f) === 0) aiFranchisesNeedingVc++;
-    }
-  }
+  const aiFranchisesNeedingCap = applyAiLeadershipStrategy ? ctx.aiFranchisesNeedingCap : 0;
+  const aiFranchisesNeedingVc = applyAiLeadershipStrategy ? ctx.aiFranchisesNeedingVc : 0;
   const aiFranchisesNeedingLeader =
     activeLeadershipCategory === 'CAP'
       ? aiFranchisesNeedingCap
@@ -773,35 +1338,49 @@ export function computeFranchiseWillingness(
         ? aiFranchisesNeedingVc
         : 0;
 
-  const remainingCapPool = applyAiLeadershipStrategy
-    ? remainingPoolPlayers.filter((rp) => isStrategicCaptaincyCandidateName(rp.name))
-    : [];
-  const remainingVcPool = applyAiLeadershipStrategy
-    ? remainingPoolPlayers.filter((rp) => isStrategicViceCaptaincyCandidateName(rp.name))
-    : [];
+  const remainingCapCount = applyAiLeadershipStrategy ? rem.capCount : 0;
+  const remainingTier1CapCount = applyAiLeadershipStrategy ? rem.tier1CapCount : 0;
+  const remainingVcCount = applyAiLeadershipStrategy ? rem.vcCount : 0;
   const remainingLeadersAfterThis =
     activeLeadershipCategory === 'CAP'
-      ? remainingCapPool.length
+      ? remainingCapCount
       : activeLeadershipCategory === 'VC'
-        ? remainingVcPool.length
+        ? remainingVcCount
         : 0;
 
-  const remainingEligibleMarqueeCaps =
-    applyAiLeadershipStrategy && ownCapCount === 0
-      ? remainingCapPool.filter(
-          (rp) =>
-            rp.eligibility.auctionSet === MARQUEE_SET_NAME &&
-            (!rp.isOverseas || analysis.overseasCount < config.maxOverseas)
-        )
-      : [];
-  const remainingEligibleMarqueeVcs =
-    applyAiLeadershipStrategy && ownVcCount === 0
-      ? remainingVcPool.filter(
-          (rp) =>
-            rp.eligibility.auctionSet === MARQUEE_SET_NAME &&
-            (!rp.isOverseas || analysis.overseasCount < config.maxOverseas)
-        )
-      : [];
+  // Complementary captaincy pairing (AI only):
+  // Primary: Axar Patel, Suryakumar Yadav | Complementary: Rajat Patidar, Ben Stokes
+  const playerIsCompPrimaryCap = applyAiLeadershipStrategy && isComplementaryPrimaryCaptainName(player.name);
+  const playerIsCompSecondaryCap = applyAiLeadershipStrategy && isComplementarySecondaryCaptainName(player.name);
+  const ownCompPrimaryCapCount = applyAiLeadershipStrategy ? selfSummary.compPrimaryCapCount : 0;
+  const ownCompSecondaryCapCount = applyAiLeadershipStrategy ? selfSummary.compSecondaryCapCount : 0;
+  const needsCompSecondaryForPrimary =
+    playerIsCompSecondaryCap && ownCompPrimaryCapCount >= 1 && ownCompSecondaryCapCount === 0;
+  const needsCompPrimaryForSecondary =
+    playerIsCompPrimaryCap && ownCompSecondaryCapCount >= 1 && ownCompPrimaryCapCount === 0;
+  const isUnmetCompCapPartner = needsCompSecondaryForPrimary || needsCompPrimaryForSecondary;
+  const isDuplicateCompSecondaryCap =
+    playerIsCompSecondaryCap && ownCompSecondaryCapCount >= 1;
+  const aiNeedingCompPartners = needsCompSecondaryForPrimary
+    ? ctx.aiFranchisesNeedingCompSecondaryCap
+    : needsCompPrimaryForSecondary
+      ? ctx.aiFranchisesNeedingCompPrimaryCap
+      : 0;
+  const remainingCompPartners = needsCompSecondaryForPrimary
+    ? rem.complementarySecondaryCapPool
+    : needsCompPrimaryForSecondary
+      ? rem.complementaryPrimaryCapPool
+      : 0;
+  const tightCompPairSupply = isUnmetCompCapPartner && remainingCompPartners <= aiNeedingCompPartners;
+  const canPursueCompCapWithoutStarving =
+    isUnmetCompCapPartner &&
+    ownCapCount < 2 &&
+    remainingCapCount >= aiFranchisesNeedingCap;
+  const aiHasUnmetCompCapPartnerForLot =
+    (playerIsCompSecondaryCap && ctx.aiFranchisesNeedingCompSecondaryCap > 0) ||
+    (playerIsCompPrimaryCap && ctx.aiFranchisesNeedingCompPrimaryCap > 0);
+
+  const allowOverseasMarquee = analysis.overseasCount < config.maxOverseas;
 
   let effectiveMarqueeCapLakhs = marqueeRemainingCapLakhs;
   if (
@@ -809,25 +1388,33 @@ export function computeFranchiseWillingness(
     player.eligibility.auctionSet === MARQUEE_SET_NAME
   ) {
     const computeCategoryMarqueeReserve = (
-      eligiblePool: AuctionPlayer[],
+      eligibleCount: number,
+      topSalaryCap: number,
       needingCount: number
     ): number => {
-      if (eligiblePool.length === 0) return 0;
-      const sortedCaps = eligiblePool.map((rp) => rp.salaryCapLakhs).sort((a, b) => b - a);
-      const tightSupply = eligiblePool.length <= needingCount + 1;
+      if (eligibleCount === 0) return 0;
+      const tightSupply = eligibleCount <= needingCount + 1;
       const rawReserve = tightSupply
-        ? Math.max(1500, sortedCaps[0] ?? 1700)
-        : Math.min(1700, sortedCaps[0] ?? 1700);
+        ? Math.max(1500, topSalaryCap || 1700)
+        : Math.min(1700, topSalaryCap || 1700);
       return Math.min(rawReserve, Math.floor(franchise.initialPurseLakhs * 0.22));
     };
 
     const reserveForCap =
       ownCapCount === 0 && !isCapTarget
-        ? computeCategoryMarqueeReserve(remainingEligibleMarqueeCaps, aiFranchisesNeedingCap)
+        ? computeCategoryMarqueeReserve(
+            allowOverseasMarquee ? rem.marqueeCapAllCount : rem.marqueeCapDomesticCount,
+            allowOverseasMarquee ? rem.marqueeCapAllTopSalary : rem.marqueeCapDomesticTopSalary,
+            aiFranchisesNeedingCap
+          )
         : 0;
     const reserveForVc =
       ownVcCount === 0 && !isVcTarget
-        ? computeCategoryMarqueeReserve(remainingEligibleMarqueeVcs, aiFranchisesNeedingVc)
+        ? computeCategoryMarqueeReserve(
+            allowOverseasMarquee ? rem.marqueeVcAllCount : rem.marqueeVcDomesticCount,
+            allowOverseasMarquee ? rem.marqueeVcAllTopSalary : rem.marqueeVcDomesticTopSalary,
+            aiFranchisesNeedingVc
+          )
         : 0;
 
     const totalMarqueeReserve = Math.min(
@@ -850,17 +1437,9 @@ export function computeFranchiseWillingness(
   // Eligible AI Wicketkeeper distribution (AI only — fair coverage across Marquee Set 1 + Set 1)
   let aiFranchisesNeedingEligibleWk = 0;
   let remainingEligibleAiWks = 0;
-  const ownEligibleWkCount = advComp?.eligibleWkCount ?? 0;
   if (applyAiLeadershipStrategy && isEligibleAIWicketkeeperSet(player.eligibility.auctionSet)) {
-    for (const f of Object.values(allFranchises)) {
-      if (f.isHuman || f.squad.length >= config.maxSquadSize) continue;
-      if (!f.squad.some((sq) => isEligibleAIWicketkeeper(sq))) {
-        aiFranchisesNeedingEligibleWk++;
-      }
-    }
-    remainingEligibleAiWks = remainingPoolPlayers.filter((rp) =>
-      isEligibleAIWicketkeeper(rp)
-    ).length;
+    aiFranchisesNeedingEligibleWk = ctx.aiFranchisesNeedingEligibleWk;
+    remainingEligibleAiWks = rem.eligibleAiWks;
 
     // Prevent AI franchises that already hold an eligible WK (Marquee Set 1 or Set 1) from hoarding a 2nd while others need one,
     // except when the team still lacks a strategic VC and enough eligible WKs remain to cover unmet AI franchises.
@@ -882,35 +1461,66 @@ export function computeFranchiseWillingness(
     }
   }
 
+  if (
+    applyAiLeadershipStrategy &&
+    activeLeadershipCategory === 'VC' &&
+    !playerIsEligibleAiWk &&
+    ownVcCount >= 1 &&
+    ownEligibleWkCount === 0 &&
+    rem.eligibleAiWks > 0 &&
+    rem.eligibleAiWks <= ctx.aiFranchisesNeedingEligibleWk + 1 &&
+    rem.dualRoleVcs > 0
+  ) {
+    return {
+      willingnessLakhs: 0,
+      fitReasons: ['Preserving squad balance for primary wicketkeeper target'],
+      urgencyScore: 0
+    };
+  }
+
   // Track independent WK/VC unmet needs and VC sub-pools (dual-role WK+VC vs non-WK VC) for AI distribution
   const ownHasEligibleWk = ownEligibleWkCount >= 1;
   const ownNeedsEligibleWk = ownEligibleWkCount === 0;
   const ownHasStrategicVc = ownVcCount >= 1;
   const ownNeedsStrategicVc = ownVcCount === 0;
-  let remainingDualRoleVcs = 0;
-  let remainingNonWkVcs = 0;
-  let aiWithWkNeedingVc = 0;
-  let aiWithoutWkNeedingVc = 0;
-  if (applyAiLeadershipStrategy && (isVcTarget || playerIsEligibleAiWk)) {
-    for (const rp of remainingPoolPlayers) {
-      const rpIsVc = isStrategicViceCaptaincyCandidateName(rp.name);
-      const rpIsWk = isEligibleAIWicketkeeper(rp);
-      if (rpIsVc && rpIsWk) remainingDualRoleVcs++;
-      else if (rpIsVc && !rpIsWk) remainingNonWkVcs++;
-    }
-    for (const f of Object.values(allFranchises)) {
-      if (f.isHuman || f.squad.length >= config.maxSquadSize) continue;
-      const fHasWk = f.squad.some((sq) => isEligibleAIWicketkeeper(sq));
-      const fHasVc = getStrategicViceCaptaincyCount(f) >= 1;
-      if (fHasWk && !fHasVc) aiWithWkNeedingVc++;
-      else if (!fHasWk && !fHasVc) aiWithoutWkNeedingVc++;
-    }
-  }
+  const checkVcOrWk = applyAiLeadershipStrategy && (isVcTarget || playerIsEligibleAiWk);
+  const remainingDualRoleVcs = checkVcOrWk ? rem.dualRoleVcs : 0;
+  const remainingNonWkVcs = checkVcOrWk ? rem.nonWkVcs : 0;
+  const aiWithWkNeedingVc = checkVcOrWk ? ctx.aiWithWkNeedingVc : 0;
+  const aiWithoutWkNeedingVc = checkVcOrWk ? ctx.aiWithoutWkNeedingVc : 0;
 
-  // Track AI spin-bowling combination needs, style inventory & upcoming supply across the league (AI only)
+  const playerIsBattingCapable =
+    player.role !== 'Fast Bowler' && player.role !== 'Spin Bowler';
+  const needsLhbBattingBalance =
+    advComp !== null &&
+    !franchise.isHuman &&
+    playerIsLhb &&
+    playerIsBattingCapable &&
+    (advComp.leftHandBatterCount < 3 || advComp.leftHandBattingCapableCount < 4);
+
+  // Track AI spin-bowling & bowling-all-rounder composition, style inventory & upcoming supply across the league (AI only)
   const playerIsGenuineSpecSpin = !franchise.isHuman && playerBowlCat === 'SPECIALIST_SPIN';
   const playerIsGenuineSpinAr = !franchise.isHuman && playerBowlCat === 'SPIN_ALL_ROUNDER';
+  const playerIsGenuinePaceAr = !franchise.isHuman && playerBowlCat === 'PACE_ALL_ROUNDER';
+  const playerIsGenuineBowlingAr = playerIsGenuineSpinAr || playerIsGenuinePaceAr;
   const playerIsGenuineSpin = playerIsGenuineSpecSpin || playerIsGenuineSpinAr;
+  const playerArStyleKey =
+    !franchise.isHuman && playerIsGenuineBowlingAr
+      ? getGenuineBowlingAllRounderStyleKey(player)
+      : null;
+  const isGenericSeamAr = playerArStyleKey === 'PACE:GENERIC_SEAM';
+  const ownSameBowlingArStyleCount =
+    advComp && playerArStyleKey ? (selfSummary.bowlingArStyleCounts[playerArStyleKey] ?? 0) : 0;
+  const ownGenuineSpinArCount = advComp ? advComp.spinAllRounderCount : 0;
+  const ownGenuinePaceArCount = advComp ? advComp.paceAllRounderCount : 0;
+  const remainingThisBowlingArStyle =
+    advComp && playerArStyleKey ? (rem.bowlingArByStyle[playerArStyleKey] ?? 0) : 0;
+  const remainingPaceArPool = advComp && playerIsGenuineBowlingAr ? rem.paceArPool : 0;
+  const otherDiverseBowlingArRemaining =
+    advComp && playerArStyleKey
+      ? Math.max(0, rem.spinArPool + rem.paceArPool - remainingThisBowlingArStyle)
+      : 0;
+  const hasDiverseArAlternatives = otherDiverseBowlingArRemaining >= 2;
   const sameSpinStyleTotal =
     advComp && playerIsGenuineSpin && playerSpinStyle !== null
       ? advComp.spinStyleCounts[playerSpinStyle]
@@ -941,32 +1551,14 @@ export function computeFranchiseWillingness(
         : advComp.spinAllRounderCount
       : 0;
 
-  let aiFranchisesNeedingSpecSpin = 0;
-  let aiFranchisesNeedingSpinAr = 0;
-  let aiFranchisesUnderTwoSpin = 0;
-  let remainingSpecSpinPool = 0;
-  let remainingSpinArPool = 0;
-  let remainingQualitySpecSpinPool = 0;
-  let remainingQualitySpinArPool = 0;
-  if (advComp && playerIsGenuineSpin) {
-    for (const f of Object.values(allFranchises)) {
-      if (f.isHuman || f.squad.length >= config.maxSquadSize) continue;
-      const fAdv = getSquadAdvancedComposition(f.squad);
-      if (fAdv.specialistSpinCount === 0) aiFranchisesNeedingSpecSpin++;
-      if (fAdv.spinAllRounderCount === 0) aiFranchisesNeedingSpinAr++;
-      if (fAdv.genuineSpinCount < 2) aiFranchisesUnderTwoSpin++;
-    }
-    for (const rp of remainingPoolPlayers) {
-      const rpCat = classifyBowlingOption(rp);
-      if (rpCat === 'SPECIALIST_SPIN') {
-        remainingSpecSpinPool++;
-        if (isQualitySpinOption(rp)) remainingQualitySpecSpinPool++;
-      } else if (rpCat === 'SPIN_ALL_ROUNDER') {
-        remainingSpinArPool++;
-        if (isQualitySpinOption(rp)) remainingQualitySpinArPool++;
-      }
-    }
-  }
+  const checkSpinLeague = advComp !== null && playerIsGenuineSpin;
+  const aiFranchisesNeedingSpecSpin = checkSpinLeague ? ctx.aiFranchisesNeedingSpecSpin : 0;
+  const aiFranchisesNeedingSpinAr = checkSpinLeague ? ctx.aiFranchisesNeedingSpinAr : 0;
+  const aiFranchisesUnderTwoSpin = checkSpinLeague ? ctx.aiFranchisesUnderTwoSpin : 0;
+  const remainingSpecSpinPool = checkSpinLeague ? rem.specSpinPool : 0;
+  const remainingSpinArPool = checkSpinLeague ? rem.spinArPool : 0;
+  const remainingQualitySpecSpinPool = checkSpinLeague ? rem.qualitySpecSpinPool : 0;
+  const remainingQualitySpinArPool = checkSpinLeague ? rem.qualitySpinArPool : 0;
   const aiNeedingThisSpinCategory = playerIsGenuineSpecSpin
     ? aiFranchisesNeedingSpecSpin
     : playerIsGenuineSpinAr
@@ -986,38 +1578,17 @@ export function computeFranchiseWillingness(
     applyAiLeadershipStrategy && isStrategicPrimaryFastBowlerName(player.name);
   const playerIsSecondaryPacer =
     applyAiLeadershipStrategy && isStrategicSecondaryFastBowlerName(player.name);
-  const ownPrimaryPacerCount = applyAiLeadershipStrategy
-    ? getStrategicPrimaryFastBowlerCount(franchise)
-    : 0;
-  const ownSecondaryPacerCount = applyAiLeadershipStrategy
-    ? getStrategicSecondaryFastBowlerCount(franchise)
-    : 0;
+  const ownPrimaryPacerCount = applyAiLeadershipStrategy ? selfSummary.primaryPacerCount : 0;
+  const ownSecondaryPacerCount = applyAiLeadershipStrategy ? selfSummary.secondaryPacerCount : 0;
   const needsSecondaryPacerFallback =
     applyAiLeadershipStrategy && ownPrimaryPacerCount === 0 && ownSecondaryPacerCount < 2;
 
-  let aiFranchisesNeedingPrimaryPacer = 0;
-  let aiFranchisesNeedingSecondaryFallback = 0;
-  let totalSecondaryFallbackSlotsNeeded = 0;
-  let remainingPrimaryPacerPool = 0;
-  let remainingSecondaryPacerPool = 0;
-  if (applyAiLeadershipStrategy && (playerIsPrimaryPacer || playerIsSecondaryPacer)) {
-    for (const f of Object.values(allFranchises)) {
-      if (f.isHuman || f.squad.length >= config.maxSquadSize) continue;
-      const fPrim = getStrategicPrimaryFastBowlerCount(f);
-      if (fPrim === 0) {
-        aiFranchisesNeedingPrimaryPacer++;
-        const fSec = getStrategicSecondaryFastBowlerCount(f);
-        if (fSec < 2) {
-          aiFranchisesNeedingSecondaryFallback++;
-          totalSecondaryFallbackSlotsNeeded += 2 - fSec;
-        }
-      }
-    }
-    for (const rp of remainingPoolPlayers) {
-      if (isStrategicPrimaryFastBowlerName(rp.name)) remainingPrimaryPacerPool++;
-      if (isStrategicSecondaryFastBowlerName(rp.name)) remainingSecondaryPacerPool++;
-    }
-  }
+  const checkPaceLeague = applyAiLeadershipStrategy && (playerIsPrimaryPacer || playerIsSecondaryPacer);
+  const aiFranchisesNeedingPrimaryPacer = checkPaceLeague ? ctx.aiFranchisesNeedingPrimaryPacer : 0;
+  const aiFranchisesNeedingSecondaryFallback = checkPaceLeague ? ctx.aiFranchisesNeedingSecondaryFallback : 0;
+  const totalSecondaryFallbackSlotsNeeded = checkPaceLeague ? ctx.totalSecondaryFallbackSlotsNeeded : 0;
+  const remainingPrimaryPacerPool = checkPaceLeague ? rem.primaryPacerPool : 0;
+  const remainingSecondaryPacerPool = checkPaceLeague ? rem.secondaryPacerPool : 0;
   const primaryPacerSupplySurplus = remainingPrimaryPacerPool - aiFranchisesNeedingPrimaryPacer;
   const tightPrimaryPacerSupply =
     playerIsPrimaryPacer && ownPrimaryPacerCount === 0 && primaryPacerSupplySurplus <= 2;
@@ -1057,58 +1628,25 @@ export function computeFranchiseWillingness(
   const targetOverseas = Math.min(config.maxOverseas, config.minSquadSize);
   const osLeft = Math.max(0, targetOverseas - analysis.overseasCount);
 
-  let totalLeagueWkNeed = 0;
-  let totalLeagueBatNeed = 0;
-  let totalLeagueArNeed = 0;
-  let totalLeaguePaceNeed = 0;
-  let totalLeagueSpinNeed = 0;
-  let totalLeagueBowlerNeed = 0;
-  let totalLeagueOsNeed = 0;
-  for (const f of Object.values(allFranchises)) {
-    if (f.squad.length >= config.maxSquadSize) continue;
-    const fReqs = getSquadCompositionRequirements(f.code, config);
-    const fCounts = getSquadRoleCounts(f.squad);
-    totalLeagueWkNeed += Math.max(0, fReqs.minWicketkeepers - fCounts.wicketkeepers);
-    totalLeagueBatNeed += Math.max(0, fReqs.minBatters - fCounts.batters);
-    totalLeagueArNeed += Math.max(0, fReqs.minAllRounders - fCounts.allRounders);
-    const fPace = Math.max(0, fReqs.minPaceBowlers - fCounts.purePaceBowlers);
-    const fSpin = Math.max(0, fReqs.minSpinBowlers - fCounts.pureSpinBowlers);
-    const fFlex = Math.max(
-      0,
-      fReqs.minSpecialistBowlers - fCounts.specialistBowlers - fPace - fSpin
-    );
-    totalLeaguePaceNeed += fPace;
-    totalLeagueSpinNeed += fSpin;
-    totalLeagueBowlerNeed += fPace + fSpin + fFlex;
-    totalLeagueOsNeed += Math.max(0, targetOverseas - f.analysis.overseasCount);
-  }
+  const totalLeagueWkNeed = ctx.totalLeagueWkNeed;
+  const totalLeagueBatNeed = ctx.totalLeagueBatNeed;
+  const totalLeagueArNeed = ctx.totalLeagueArNeed;
+  const totalLeaguePaceNeed = ctx.totalLeaguePaceNeed;
+  const totalLeagueSpinNeed = ctx.totalLeagueSpinNeed;
+  const totalLeagueBowlerNeed = ctx.totalLeagueBowlerNeed;
+  const totalLeagueOsNeed = ctx.totalLeagueOsNeed;
 
-  let remainingWKs = 0;
-  let remainingBatters = 0;
-  let remainingARs = 0;
-  let remainingPace = 0;
-  let remainingSpin = 0;
-  let remainingOS = 0;
-  let remainingSub50OS = 0;
-  let remainingSub75OS = 0;
-  let remainingSub100OS = 0;
-  let remainingSub150OS = 0;
-  let remainingSameRoleOS = 0;
-  for (const rp of remainingPoolPlayers) {
-    if (rp.role === 'Wicketkeeper Batter') remainingWKs++;
-    else if (rp.role === 'Batter') remainingBatters++;
-    else if (rp.role === 'Batting All-rounder' || rp.role === 'Bowling All-rounder') remainingARs++;
-    else if (rp.role === 'Fast Bowler') remainingPace++;
-    else if (rp.role === 'Spin Bowler') remainingSpin++;
-    if (rp.isOverseas) {
-      remainingOS++;
-      if (rp.eligibility.basePriceLakhs <= 50) remainingSub50OS++;
-      if (rp.eligibility.basePriceLakhs <= 75) remainingSub75OS++;
-      if (rp.eligibility.basePriceLakhs <= 100) remainingSub100OS++;
-      if (rp.eligibility.basePriceLakhs <= 150) remainingSub150OS++;
-      if (rp.role === player.role) remainingSameRoleOS++;
-    }
-  }
+  const remainingWKs = rem.wks;
+  const remainingBatters = rem.batters;
+  const remainingARs = rem.ars;
+  const remainingPace = rem.pace;
+  const remainingSpin = rem.spin;
+  const remainingOS = rem.os;
+  const remainingSub50OS = rem.sub50OS;
+  const remainingSub75OS = rem.sub75OS;
+  const remainingSub100OS = rem.sub100OS;
+  const remainingSub150OS = rem.sub150OS;
+  const remainingSameRoleOS = rem.osByRole[player.role];
   const remainingBowlers = remainingPace + remainingSpin;
 
   const fillsMandatoryGap =
@@ -1133,15 +1671,33 @@ export function computeFranchiseWillingness(
     };
   }
 
-  // Reserve open squad seats for remaining overseas slots up to config.maxOverseas when supply exists
-  const reservableOsSlots = Math.min(osLeft, remainingOS);
+  // Reserve open squad seats for remaining overseas slots up to config.maxOverseas when supply & budget allow
+  const preSlotsNeededAfterThis = Math.max(0, config.minSquadSize - (analysis.totalPlayers + 1));
+  const preHardSafePurse = Math.max(
+    0,
+    franchise.purseRemainingLakhs - preSlotsNeededAfterThis * 30
+  );
+  const reservableOsSlots = Math.min(
+    osLeft,
+    remainingOS,
+    Math.floor(preHardSafePurse / 30)
+  );
   const slotsLeftInMaxAfterThis = Math.max(0, config.maxSquadSize - (counts.totalPlayers + 1));
+  const hasAffordableSameRoleOS =
+    fillsMandatoryGap &&
+    remainingSameRoleOS > 0 &&
+    remainingPoolPlayers.some(
+      (rp) =>
+        rp.isOverseas &&
+        rp.role === player.role &&
+        rp.eligibility.basePriceLakhs <= preHardSafePurse
+    );
   if (
     !player.isOverseas &&
     reservableOsSlots > 0 &&
     slotsLeftInMaxAfterThis < reservableOsSlots &&
     !(totalMandatoryGaps === 0 && slotsLeftToMinBeforeCap >= Math.max(1, remainingPoolPlayers.length - 1)) &&
-    (!fillsMandatoryGap || remainingSameRoleOS > 0)
+    (!fillsMandatoryGap || hasAffordableSameRoleOS)
   ) {
     return {
       willingnessLakhs: 0,
@@ -1264,12 +1820,12 @@ export function computeFranchiseWillingness(
       slotsLeftToMinBeforeCap > totalMandatoryGaps + 3 &&
       remainingPoolPlayers.length > slotsLeftToMinBeforeCap + 10 &&
       !(applyAiLeadershipStrategy && isPriorityLeadershipTarget && ownLeadershipCount === 0) &&
-      Object.values(allFranchises).some(
+      franchiseList.some(
         (other) =>
           !other.isHuman &&
           other.code !== franchise.code &&
           other.squad.length < config.maxSquadSize &&
-          getSquadAdvancedComposition(other.squad).spinStyleCounts[playerSpinStyle] < 2
+          (ctx.byCode[other.code].advComp?.spinStyleCounts[playerSpinStyle] ?? 0) < 2
       )
     ) {
       return {
@@ -1442,21 +1998,32 @@ export function computeFranchiseWillingness(
   }
 
   if (player.role === 'Batting All-rounder' || player.role === 'Bowling All-rounder') {
-    // Preserve batting/all-rounder value, but avoid rewarding redundant duplicate spin-style ARs merely to hit AR minimums
-    const duplicateSpinArScale =
+    const criticalPaceArNeed =
+      playerIsGenuinePaceAr &&
+      advComp !== null &&
+      advComp.genuinePaceCount < 4 &&
+      remainingPace + remainingPaceArPool <= Math.max(6, totalLeaguePaceNeed + 4);
+    // Preserve batting/all-rounder value, but avoid rewarding duplicate bowling-AR primary styles merely to hit AR minimums
+    const duplicateArStyleScale =
       advComp && !franchise.isHuman && playerIsGenuineSpinAr
-        ? sameSpinStyleTotal >= 2
+        ? sameSpinStyleTotal >= 2 || (ownSameBowlingArStyleCount >= 1 && hasDiverseArAlternatives)
           ? 0
-          : sameSpinStyleTotal === 1 && advComp.spinAllRounderCount >= 1
-            ? 0.35
+          : sameSpinStyleTotal === 1 && ownGenuineSpinArCount >= 1
+            ? 0.25
             : advComp.hasPreferredSpinCombo && !missingThisSpinStyle
-              ? 0.4
+              ? 0.35
               : 1
-        : 1;
+        : advComp && !franchise.isHuman && playerIsGenuinePaceAr && !isGenericSeamAr && !criticalPaceArNeed
+          ? ownSameBowlingArStyleCount >= 2 && hasDiverseArAlternatives
+            ? 0
+            : ownSameBowlingArStyleCount === 1 && (ownGenuinePaceArCount >= 2 || hasDiverseArAlternatives)
+              ? 0.25
+              : 1
+          : 1;
     if (counts.allRounders < reqs.minAllRounders) {
-      if (duplicateSpinArScale > 0) {
-        multiplier += 0.18 * strategy.allRounderPriority * duplicateSpinArScale;
-        if (duplicateSpinArScale >= 1) {
+      if (duplicateArStyleScale > 0) {
+        multiplier += 0.18 * strategy.allRounderPriority * duplicateArStyleScale;
+        if (duplicateArStyleScale >= 1) {
           urgencyScore += counts.allRounders < 3 ? 2 : 1;
           fitReasons.push('Building multi-role all-rounder balance');
         }
@@ -1464,12 +2031,13 @@ export function computeFranchiseWillingness(
       if (
         ((player.role === 'Batting All-rounder' && counts.battingAllRounders === 0) ||
           (player.role === 'Bowling All-rounder' && counts.bowlingAllRounders < 2)) &&
-        sameSpinStyleSameCategory === 0
+        sameSpinStyleSameCategory === 0 &&
+        (isGenericSeamAr || ownSameBowlingArStyleCount === 0)
       ) {
         multiplier += 0.08;
       }
     } else if (counts.allRounders < reqs.targetAllRounders) {
-      multiplier += 0.08 * strategy.allRounderPriority * duplicateSpinArScale;
+      multiplier += 0.08 * strategy.allRounderPriority * duplicateArStyleScale;
     } else {
       multiplier -= 0.2;
     }
@@ -1499,10 +2067,72 @@ export function computeFranchiseWillingness(
       } else if (
         advComp.paceAllRounderCount === 0 &&
         playerBowlCat === 'PACE_ALL_ROUNDER' &&
-        advComp.genuinePaceCount < 6
+        advComp.genuinePaceCount < 6 &&
+        ownGenuineSpinArCount === 0
       ) {
         multiplier += 0.09;
         fitReasons.push('Adding seam-bowling all-rounder balance');
+      }
+    }
+
+    // Bowling all-rounder style diversity & complementary combinations (PACE_AR + SPIN_AR, distinct pace/spin styles)
+    const urgentEndgameForArDiv =
+      isUrgentFillEndgame ||
+      slotsLeftToMinBeforeCap <= totalMandatoryGaps + 2;
+    const criticalArRoleHole = arGap > 0 && remainingARs <= totalLeagueArNeed + 5;
+    const urgentLeadershipSurvivalForAr =
+      applyAiLeadershipStrategy &&
+      isPriorityLeadershipTarget &&
+      ownLeadershipCount === 0 &&
+      remainingLeadersAfterThis - aiFranchisesNeedingLeader <= 2;
+
+    if (playerIsGenuinePaceAr) {
+      if (
+        ownGenuinePaceArCount === 0 &&
+        ownGenuineSpinArCount >= 1 &&
+        counts.allRounders < reqs.targetAllRounders
+      ) {
+        const tightPaceArSupply =
+          remainingPaceArPool <= Math.max(2, ctx.aiFranchisesNeedingPaceAr + 3);
+        multiplier += tightPaceArSupply ? 0.18 : 0.13;
+        urgencyScore += tightPaceArSupply ? 2 : 1;
+        fitReasons.push('Balancing all-rounders with seam-bowling option');
+      } else if (
+        ownSameBowlingArStyleCount === 0 &&
+        ownGenuinePaceArCount >= 1 &&
+        ownGenuinePaceArCount < 3 &&
+        counts.allRounders < reqs.targetAllRounders &&
+        !isGenericSeamAr
+      ) {
+        multiplier += 0.08;
+        fitReasons.push('Adding complementary seam all-rounder variety');
+      } else if (
+        ownSameBowlingArStyleCount >= 1 &&
+        !isGenericSeamAr &&
+        !urgentEndgameForArDiv &&
+        !criticalArRoleHole &&
+        !urgentLeadershipSurvivalForAr &&
+        !isUnmetCompCapPartner
+      ) {
+        const highValueOrPaceNeed =
+          player.fairMarketValueLakhs >= 650 || advComp.genuinePaceCount < 4;
+        if (ownSameBowlingArStyleCount >= 2) {
+          multiplier -= hasDiverseArAlternatives
+            ? highValueOrPaceNeed
+              ? 0.22
+              : 0.36
+            : highValueOrPaceNeed
+              ? 0.10
+              : 0.20;
+        } else {
+          multiplier -= hasDiverseArAlternatives
+            ? highValueOrPaceNeed
+              ? 0.12
+              : 0.22
+            : highValueOrPaceNeed
+              ? 0.05
+              : 0.10;
+        }
       }
     }
 
@@ -1569,22 +2199,51 @@ export function computeFranchiseWillingness(
           urgencyScore += 2;
           fitReasons.push('Diversifying concentrated spin attack');
         } else if (advComp.hasComplementarySpinPair && missingThisSpinStyle) {
-          // Preferred 1 SP + 1 AR with 2 distinct styles already achieved -> reduce priority when others remain incomplete
-          multiplier -= othersNeedQualityCategory
-            ? 0.18
-            : advComp.genuineSpinCount >= 3
-              ? 0.12
-              : 0.04;
+          // Preferred 1 SP + 1 AR with 2 distinct styles already achieved -> allow distinct 2nd spin-AR style if league spin-AR supply allows
+          if (
+            playerIsGenuineSpinAr &&
+            ownSameBowlingArStyleCount === 0 &&
+            ownGenuineSpinArCount < 2 &&
+            counts.allRounders < reqs.targetAllRounders &&
+            !othersNeedQualityCategory &&
+            remainingSpinArPool > aiFranchisesNeedingSpinAr + 4
+          ) {
+            multiplier += 0.06;
+            fitReasons.push('Adding complementary spin all-rounder variety');
+          } else {
+            multiplier -= othersNeedQualityCategory
+              ? 0.18
+              : advComp.genuineSpinCount >= 3
+                ? 0.12
+                : 0.04;
+          }
         } else if (needsComplementarySpinCategory && !missingThisSpinStyle) {
           // Opposite category needed, but duplicates an existing style -> mild discount when 2+ of style exist
           multiplier -= sameSpinStyleTotal >= 2 ? 0.14 : 0.04;
         } else if (!missingThisSpinStyle) {
           // Dynamic escalating duplicate-style penalty (no hard rejection — preserves batting/overall value)
           const styleDupPenalty =
-            sameSpinStyleTotal >= 3 ? 0.42 : sameSpinStyleTotal === 2 ? 0.32 : 0.18;
-          const sameCatExtra = sameSpinStyleSameCategory >= 1 ? 0.08 : 0;
+            sameSpinStyleTotal >= 3
+              ? 0.46
+              : sameSpinStyleTotal === 2
+                ? 0.36
+                : playerIsGenuineSpinAr && ownSameBowlingArStyleCount >= 1 && hasDiverseArAlternatives
+                  ? 0.32
+                  : 0.20;
+          const sameCatExtra = sameSpinStyleSameCategory >= 1 ? 0.10 : 0;
           multiplier -= styleDupPenalty + sameCatExtra;
         }
+      }
+
+      if (
+        playerIsGenuineSpinAr &&
+        ownGenuinePaceArCount >= 1 &&
+        ownGenuineSpinArCount === 0 &&
+        !othersNeedQualityCategory &&
+        counts.allRounders < reqs.targetAllRounders
+      ) {
+        multiplier += 0.08;
+        fitReasons.push('Balancing pace and spin all-rounder options');
       }
 
       // Extra urgency when preferred category pair is still missing and supply is tight
@@ -1599,8 +2258,6 @@ export function computeFranchiseWillingness(
     }
 
     // Left-handed batting balance (3-4 LHBs in XI -> aim for 4+ batting-capable LHBs & healthy RHB/LHB mix)
-    const playerIsBattingCapable =
-      player.role !== 'Fast Bowler' && player.role !== 'Spin Bowler';
     if (playerIsLhb) {
       if (advComp.leftHandBatterCount < 3) {
         multiplier += playerIsBattingCapable ? 0.16 : 0.08;
@@ -1707,7 +2364,7 @@ export function computeFranchiseWillingness(
   }
 
   // 4. Scarcity check in remaining pool
-  const remainingSameRole = remainingPoolPlayers.filter((p) => p.role === player.role).length;
+  const remainingSameRole = rem.byRole[player.role];
   if (remainingSameRole <= 4 && urgencyScore >= 2) {
     multiplier += 0.12;
     fitReasons.push(`Low remaining ${player.role.toLowerCase()} supply`);
@@ -1734,13 +2391,12 @@ export function computeFranchiseWillingness(
   // 6. Purse elasticity & dynamic pacing
   const slotsLeftToMin = Math.max(1, config.minSquadSize - analysis.totalPlayers);
   const avgPursePerMinSlot = franchise.purseRemainingLakhs / slotsLeftToMin;
-  const leagueAvgPurse =
-    Object.values(allFranchises).reduce((s, f) => s + f.purseRemainingLakhs, 0) / 10;
+  const leagueAvgPurse = ctx.leagueAvgPurse;
 
   const purseStrength = clamp(franchise.purseRemainingLakhs / Math.max(1, leagueAvgPurse), 0.55, 1.45);
   multiplier *= 0.82 + purseStrength * 0.2;
 
-  const captainCount = franchise.squad.filter((p) => p.tacticalTags.includes('Captaincy')).length;
+  const captainCount = selfSummary.captainTagCount;
   if (player.tacticalTags.includes('Captaincy') && !(applyAiLeadershipStrategy && isPriorityLeadershipTarget && ownLeadershipCount >= 1)) {
     if (captainCount === 0) {
       multiplier += 0.14;
@@ -1760,6 +2416,7 @@ export function computeFranchiseWillingness(
     leadershipSupplySurplus <= 2;
 
   let highestNeedingAiCeilingLakhs = 0;
+  let highestNeedingCompCapPartnerCeilingLakhs = 0;
   let highestVcSynergyPartnerCeilingLakhs = 0;
   let vcSynergyYieldKind: 'NON_WK_TO_WK_HOLDER' | 'DUAL_TO_BOTH_NEEDING' | null = null;
   if (applyAiLeadershipStrategy && isPriorityLeadershipTarget) {
@@ -1770,17 +2427,18 @@ export function computeFranchiseWillingness(
       if (!canFranchiseBid(other, player.eligibility.basePriceLakhs, player, config, null).allowed) {
         return 0;
       }
+      const oSummary = ctx.byCode[other.code];
       if (
         playerIsEligibleAiWk &&
         isEligibleAIWicketkeeperSet(player.eligibility.auctionSet) &&
-        other.squad.some((sq) => isEligibleAIWicketkeeper(sq)) &&
+        oSummary.hasEligibleWk &&
         aiFranchisesNeedingEligibleWk > 0 &&
-        !(isVcTarget && getStrategicViceCaptaincyCount(other) === 0 && remainingEligibleAiWks >= aiFranchisesNeedingEligibleWk)
+        !(isVcTarget && oSummary.vcCount === 0 && remainingEligibleAiWks >= aiFranchisesNeedingEligibleWk)
       ) {
         return 0;
       }
-      const oReqs = getSquadCompositionRequirements(other.code, config);
-      const oCounts = getSquadRoleCounts(other.squad);
+      const oReqs = oSummary.reqs;
+      const oCounts = oSummary.counts;
       if (
         (player.role === 'Batter' && oCounts.batters >= oReqs.maxPreferredBatters) ||
         ((player.role === 'Batting All-rounder' || player.role === 'Bowling All-rounder') &&
@@ -1794,7 +2452,7 @@ export function computeFranchiseWillingness(
       ) {
         return 0;
       }
-      const oMaxSafe = getMaxAllowedBidForFranchise(other, config);
+      const oMaxSafe = oSummary.maxAllowedBidLakhs;
       const oMarquee =
         player.eligibility.auctionSet === MARQUEE_SET_NAME
           ? getFranchiseMarqueeRemainingCapLakhs(other)
@@ -1813,8 +2471,38 @@ export function computeFranchiseWillingness(
     };
 
     if (ownLeadershipCount === 0) {
-      multiplier += tightLeadershipSupply ? 0.36 : 0.24;
-      urgencyScore += tightLeadershipSupply ? 3 : 2;
+      const capSurplus = remainingLeadersAfterThis - aiFranchisesNeedingLeader;
+      if (activeLeadershipCategory === 'CAP' && playerIsTier1Cap) {
+        multiplier += tightLeadershipSupply
+          ? isTier1PrefFranchise
+            ? 0.46
+            : 0.36
+          : isTier1PrefFranchise
+            ? 0.38
+            : 0.26;
+        urgencyScore += tightLeadershipSupply
+          ? isTier1PrefFranchise
+            ? 4
+            : 3
+          : isTier1PrefFranchise
+            ? 3
+            : 2;
+        fitReasons.push('Targeting primary captaincy & leadership core');
+      } else if (
+        activeLeadershipCategory === 'CAP' &&
+        !playerIsTier1Cap &&
+        isTier1PrefFranchise &&
+        !tightLeadershipSupply &&
+        remainingTier1CapCount >= 1 &&
+        capSurplus >= 1
+      ) {
+        // Temper initial enthusiasm on Tier-2 CAPs while Tier-1 CAPs and league surplus remain
+        multiplier += 0.10;
+        urgencyScore += 1;
+      } else {
+        multiplier += tightLeadershipSupply ? 0.36 : 0.24;
+        urgencyScore += tightLeadershipSupply ? 3 : 2;
+      }
       // Reward complementary pairing with already-acquired partner from the opposite category (AI only)
       const oppositePartner =
         activeLeadershipCategory === 'VC'
@@ -1835,7 +2523,7 @@ export function computeFranchiseWillingness(
       }
 
       // Independent WK/VC synergy steering (never overrides primary-pacer distribution or WK scarcity guard)
-      if (isVcTarget && ownNeedsStrategicVc) {
+      if (isPriorityLeadershipTarget && activeLeadershipCategory === 'VC' && ownNeedsStrategicVc) {
         const protectPrimaryPacerNeed = playerIsPrimaryPacer && ownPrimaryPacerCount === 0;
         if (
           !playerIsEligibleAiWk &&
@@ -1894,10 +2582,30 @@ export function computeFranchiseWillingness(
         }
       }
     } else {
+      // Complementary captaincy pairing (Axar/SKY <-> Rajat/Stokes) for AI franchises that already hold one half
+      if (isUnmetCompCapPartner) {
+        if (canPursueCompCapWithoutStarving) {
+          multiplier += tightCompPairSupply ? 0.34 : 0.24;
+          urgencyScore += tightCompPairSupply ? 3 : 2;
+          fitReasons.push('Complementary leadership option fits existing squad core');
+        } else {
+          // Supply is tight relative to 0-CAP AI teams; keep modest preference without starving 0-CAP distribution
+          multiplier += 0.14;
+          urgencyScore += 1;
+          fitReasons.push('Complementary leadership depth considered alongside league balance');
+        }
+      } else if (isDuplicateCompSecondaryCap) {
+        // Already holds either Rajat Patidar or Ben Stokes: reduce urgency for the second complementary option
+        multiplier *= 0.72;
+      }
+
       // Compute highest feasible ceiling among OTHER AI franchises still lacking a candidate in this category
-      if (aiFranchisesNeedingLeader > 0 && activeLeadershipCategory) {
-        for (const other of Object.values(allFranchises)) {
-          if (getStrategicCountForCategory(other, activeLeadershipCategory) > 0) {
+      if (aiFranchisesNeedingLeader > 0 && activeLeadershipCategory && !canPursueCompCapWithoutStarving) {
+        for (const other of franchiseList) {
+          const oSummary = ctx.byCode[other.code];
+          const oCount =
+            activeLeadershipCategory === 'CAP' ? oSummary.capCount : oSummary.vcCount;
+          if (oCount > 0) {
             continue;
           }
           const oCeil = computeOtherFeasibleLeaderCeiling(other);
@@ -1905,13 +2613,42 @@ export function computeFranchiseWillingness(
             highestNeedingAiCeilingLakhs = oCeil;
           }
         }
-      } else {
+      } else if (!canPursueCompCapWithoutStarving) {
         // Every AI team has at least one option; discount secondary acquisition if squad still has notable role gaps
         if (totalMandatoryGaps >= 7) {
           multiplier *= normalizePlayerKey(player.name) === 'rajat patidar' ? 0.96 : 0.82;
         }
         if (ownLeadershipCount >= 2) {
           multiplier *= 0.74;
+        }
+      }
+
+      // When a non-pairing AI franchise evaluates a complementary candidate while an Axar/SKY (or Rajat/Stokes)
+      // holder still needs its partner (and CAP supply won't starve 0-CAP teams), gently yield to the unmet partner
+      if (
+        activeLeadershipCategory === 'CAP' &&
+        !isUnmetCompCapPartner &&
+        aiHasUnmetCompCapPartnerForLot &&
+        remainingCapCount >= aiFranchisesNeedingCap
+      ) {
+        for (const other of franchiseList) {
+          if (other.isHuman || other.code === franchise.code || other.withdrawnCurrentLot) {
+            continue;
+          }
+          const oSummary = ctx.byCode[other.code];
+          if (oSummary.capCount >= 2) continue;
+          const otherNeedsPartner =
+            (playerIsCompSecondaryCap &&
+              oSummary.compPrimaryCapCount >= 1 &&
+              oSummary.compSecondaryCapCount === 0) ||
+            (playerIsCompPrimaryCap &&
+              oSummary.compSecondaryCapCount >= 1 &&
+              oSummary.compPrimaryCapCount === 0);
+          if (!otherNeedsPartner) continue;
+          const oCeil = computeOtherFeasibleLeaderCeiling(other);
+          if (oCeil > highestNeedingCompCapPartnerCeilingLakhs) {
+            highestNeedingCompCapPartnerCeilingLakhs = oCeil;
+          }
         }
       }
     }
@@ -1997,7 +2734,7 @@ export function computeFranchiseWillingness(
     }
   }
 
-  const highMarqueeCount = franchise.squad.filter((p) => p.purchasePriceLakhs >= 1800).length;
+  const highMarqueeCount = selfSummary.highMarqueeCount;
   if (player.isPremiumMarqueeTier) {
     multiplier *= 0.92 + strategy.starChasing * 0.16;
     if (highMarqueeCount >= 2) {
@@ -2042,7 +2779,8 @@ export function computeFranchiseWillingness(
 
   if (shouldYieldSpinToUnmet && advComp) {
     const checkCategoryOnly = aiNeedingThisSpinCategory > 0;
-    for (const other of Object.values(allFranchises)) {
+    for (let i = 0; i < franchiseList.length; i++) {
+      const other = franchiseList[i];
       if (
         other.isHuman ||
         other.code === franchise.code ||
@@ -2051,7 +2789,8 @@ export function computeFranchiseWillingness(
       ) {
         continue;
       }
-      const oAdv = getSquadAdvancedComposition(other.squad);
+      const oSummary = ctx.byCode[other.code];
+      const oAdv = oSummary.advComp!;
       const otherNeedsThis = checkCategoryOnly
         ? playerIsGenuineSpecSpin
           ? oAdv.specialistSpinCount === 0
@@ -2062,8 +2801,8 @@ export function computeFranchiseWillingness(
       if (!canFranchiseBid(other, player.eligibility.basePriceLakhs, player, config, null).allowed) {
         continue;
       }
-      const oReqs = getSquadCompositionRequirements(other.code, config);
-      const oCounts = getSquadRoleCounts(other.squad);
+      const oReqs = oSummary.reqs;
+      const oCounts = oSummary.counts;
       if (
         ((player.role === 'Batting All-rounder' || player.role === 'Bowling All-rounder') &&
           oCounts.allRounders >= oReqs.maxPreferredAllRounders) ||
@@ -2075,7 +2814,7 @@ export function computeFranchiseWillingness(
         continue;
       }
 
-      const oMaxSafe = getMaxAllowedBidForFranchise(other, config);
+      const oMaxSafe = oSummary.maxAllowedBidLakhs;
       const oMarquee =
         player.eligibility.auctionSet === MARQUEE_SET_NAME
           ? getFranchiseMarqueeRemainingCapLakhs(other)
@@ -2108,7 +2847,7 @@ export function computeFranchiseWillingness(
     }
   }
 
-  // Strategic fast-bowler distribution: primary pool (9) + secondary fallback pool (8) — AI only
+  // Strategic fast-bowler distribution: primary pool (10) + secondary fallback pool (8) — AI only
   const preserveLeadershipPriorityOverPrimaryPace =
     applyAiLeadershipStrategy && isPriorityLeadershipTarget && ownLeadershipCount === 0;
   const urgentEndgameForPaceDist =
@@ -2137,21 +2876,23 @@ export function computeFranchiseWillingness(
     urgencyScore += tightPrimaryPacerSupply ? 3 : 2;
     fitReasons.push('Targeting primary strike fast bowler');
   } else if (shouldYieldPrimaryPaceToUnmet) {
-    for (const other of Object.values(allFranchises)) {
+    for (let i = 0; i < franchiseList.length; i++) {
+      const other = franchiseList[i];
+      const oSummary = ctx.byCode[other.code];
       if (
         other.isHuman ||
         other.code === franchise.code ||
         other.withdrawnCurrentLot ||
         other.squad.length >= config.maxSquadSize ||
-        getStrategicPrimaryFastBowlerCount(other) > 0
+        oSummary.primaryPacerCount > 0
       ) {
         continue;
       }
       if (!canFranchiseBid(other, player.eligibility.basePriceLakhs, player, config, null).allowed) {
         continue;
       }
-      const oReqs = getSquadCompositionRequirements(other.code, config);
-      const oCounts = getSquadRoleCounts(other.squad);
+      const oReqs = oSummary.reqs;
+      const oCounts = oSummary.counts;
       if (
         (oCounts.purePaceBowlers >= oReqs.maxPreferredPaceBowlers &&
           oCounts.specialistBowlers >= oReqs.minSpecialistBowlers) ||
@@ -2159,7 +2900,7 @@ export function computeFranchiseWillingness(
       ) {
         continue;
       }
-      const oMaxSafe = getMaxAllowedBidForFranchise(other, config);
+      const oMaxSafe = oSummary.maxAllowedBidLakhs;
       const oMarquee =
         player.eligibility.auctionSet === MARQUEE_SET_NAME
           ? getFranchiseMarqueeRemainingCapLakhs(other)
@@ -2189,22 +2930,24 @@ export function computeFranchiseWillingness(
     urgencyScore += tightSecondaryFallbackSupply ? 4 : 3;
     fitReasons.push('Targeting secondary pace fallback depth');
   } else if (shouldYieldSecondaryPaceToUnmet) {
-    for (const other of Object.values(allFranchises)) {
+    for (let i = 0; i < franchiseList.length; i++) {
+      const other = franchiseList[i];
+      const oSummary = ctx.byCode[other.code];
       if (
         other.isHuman ||
         other.code === franchise.code ||
         other.withdrawnCurrentLot ||
         other.squad.length >= config.maxSquadSize ||
-        getStrategicPrimaryFastBowlerCount(other) > 0 ||
-        getStrategicSecondaryFastBowlerCount(other) >= 2
+        oSummary.primaryPacerCount > 0 ||
+        oSummary.secondaryPacerCount >= 2
       ) {
         continue;
       }
       if (!canFranchiseBid(other, player.eligibility.basePriceLakhs, player, config, null).allowed) {
         continue;
       }
-      const oReqs = getSquadCompositionRequirements(other.code, config);
-      const oCounts = getSquadRoleCounts(other.squad);
+      const oReqs = oSummary.reqs;
+      const oCounts = oSummary.counts;
       if (
         (oCounts.purePaceBowlers >= oReqs.maxPreferredPaceBowlers &&
           oCounts.specialistBowlers >= oReqs.minSpecialistBowlers) ||
@@ -2212,7 +2955,7 @@ export function computeFranchiseWillingness(
       ) {
         continue;
       }
-      const oMaxSafe = getMaxAllowedBidForFranchise(other, config);
+      const oMaxSafe = oSummary.maxAllowedBidLakhs;
       const oSlotsLeft = Math.max(1, config.minSquadSize - other.squad.length);
       const oShare =
         oSlotsLeft > 5
@@ -2258,10 +3001,11 @@ export function computeFranchiseWillingness(
   const reallyNeedsPlayer =
     (applyAiLeadershipStrategy &&
       isPriorityLeadershipTarget &&
-      ownLeadershipCount === 0 &&
-      (tightLeadershipSupply ||
-        player.eligibility.auctionSet === 'Set 1' ||
-        multiplier >= 1.24)) ||
+      ((ownLeadershipCount === 0 &&
+        (tightLeadershipSupply ||
+          player.eligibility.auctionSet === 'Set 1' ||
+          multiplier >= 1.24)) ||
+        canPursueCompCapWithoutStarving)) ||
     (applyAiLeadershipStrategy &&
       playerIsEligibleAiWk &&
       ownEligibleWkCount === 0 &&
@@ -2369,7 +3113,30 @@ export function computeFranchiseWillingness(
       (player.tacticalTags.includes('Opener') && analysis.openers >= quotas.openers) ||
       (player.role === 'Batter' && counts.batters >= 3))
   ) {
-    tierCeilingLakhs = Math.min(tierCeilingLakhs, Math.round((normalCeilingLakhs * 0.88) / 5) * 5);
+    const capOverlapRatio =
+      playerIsTier1Cap && isTier1PrefFranchise ? 0.98 : 0.88;
+    tierCeilingLakhs = Math.min(tierCeilingLakhs, Math.round((normalCeilingLakhs * capOverlapRatio) / 5) * 5);
+  }
+
+  if (
+    applyAiLeadershipStrategy &&
+    activeLeadershipCategory === 'CAP' &&
+    ownLeadershipCount === 0 &&
+    leadershipSupplySurplus >= 1
+  ) {
+    if (playerIsTier1Cap && !isTier1PrefFranchise) {
+      // Unofficial Tier-1 preference for CSK/RCB/MI/GT when ample CAPs remain; never restricts competition or starves 0-CAP teams
+      const nonPrefRatio = leadershipSupplySurplus >= 2 ? 0.92 : 0.95;
+      const nonPrefCeiling = Math.round((normalCeilingLakhs * nonPrefRatio) / 5) * 5;
+      tierCeilingLakhs = Math.min(
+        tierCeilingLakhs,
+        normalizePlayerKey(player.name) === 'rajat patidar'
+          ? Math.max(1225, nonPrefCeiling)
+          : nonPrefCeiling
+      );
+    } else if (!playerIsTier1Cap && isTier1PrefFranchise && !tightLeadershipSupply && remainingTier1CapCount >= 1) {
+      tierCeilingLakhs = Math.min(tierCeilingLakhs, Math.round((normalCeilingLakhs * 0.86) / 5) * 5);
+    }
   }
 
   if (
@@ -2377,7 +3144,11 @@ export function computeFranchiseWillingness(
     isPriorityLeadershipTarget &&
     ownLeadershipCount >= 1
   ) {
-    if (aiFranchisesNeedingLeader > 0 && highestNeedingAiCeilingLakhs >= player.eligibility.basePriceLakhs) {
+    if (
+      !canPursueCompCapWithoutStarving &&
+      aiFranchisesNeedingLeader > 0 &&
+      highestNeedingAiCeilingLakhs >= player.eligibility.basePriceLakhs
+    ) {
       const isPatidar = normalizePlayerKey(player.name) === 'rajat patidar';
       const ratio =
         isPatidar
@@ -2396,13 +3167,44 @@ export function computeFranchiseWillingness(
         safeBelowNeeding
       );
       tierCeilingLakhs = Math.min(tierCeilingLakhs, cappedForDistribution);
-    } else if (aiFranchisesNeedingLeader === 0 && totalMandatoryGaps >= 7) {
+    } else if (
+      activeLeadershipCategory === 'CAP' &&
+      !isUnmetCompCapPartner &&
+      highestNeedingCompCapPartnerCeilingLakhs >= player.eligibility.basePriceLakhs
+    ) {
+      // Yield gently to an unmet complementary captaincy partner (never blocks bidding if partner cannot afford)
+      const isPatidar = normalizePlayerKey(player.name) === 'rajat patidar';
+      const compYieldRatio = isPatidar
+        ? isDuplicateCompSecondaryCap
+          ? 0.80
+          : 0.85
+        : isDuplicateCompSecondaryCap
+          ? 0.74
+          : 0.84;
+      const rawSafeBelowPartner = Math.max(
+        0,
+        Math.round((highestNeedingCompCapPartnerCeilingLakhs * 0.88) / 5) * 5 - 50
+      );
+      const safeBelowPartner =
+        isPatidar && highestNeedingCompCapPartnerCeilingLakhs >= 1275
+          ? Math.min(
+              Math.max(1225, rawSafeBelowPartner),
+              highestNeedingCompCapPartnerCeilingLakhs - 50
+            )
+          : rawSafeBelowPartner;
+      const cappedForCompYield = Math.min(
+        Math.round((normalCeilingLakhs * compYieldRatio) / 5) * 5,
+        safeBelowPartner
+      );
+      tierCeilingLakhs = Math.min(tierCeilingLakhs, cappedForCompYield);
+    } else if (!canPursueCompCapWithoutStarving && aiFranchisesNeedingLeader === 0 && totalMandatoryGaps >= 7) {
       const secRatio = normalizePlayerKey(player.name) === 'rajat patidar' ? 0.96 : 0.88;
       tierCeilingLakhs = Math.min(tierCeilingLakhs, Math.round((normalCeilingLakhs * secRatio) / 5) * 5);
     }
   } else if (
     applyAiLeadershipStrategy &&
-    isVcTarget &&
+    isPriorityLeadershipTarget &&
+    activeLeadershipCategory === 'VC' &&
     ownNeedsStrategicVc &&
     vcSynergyYieldKind !== null &&
     highestVcSynergyPartnerCeilingLakhs >= player.eligibility.basePriceLakhs
@@ -2485,7 +3287,7 @@ export function computeFranchiseWillingness(
     tierCeilingLakhs = Math.min(tierCeilingLakhs, cappedForSecDist);
   }
 
-  // Dynamic ceiling discipline for duplicate-style genuine spinners (never blocks acquisition outright)
+  // Dynamic ceiling discipline for duplicate-style genuine spinners & pace all-rounders (never blocks acquisition outright)
   if (
     advComp &&
     !franchise.isHuman &&
@@ -2503,7 +3305,9 @@ export function computeFranchiseWillingness(
         const dupCapRatio =
           applyAiLeadershipStrategy && isPriorityLeadershipTarget && ownLeadershipCount === 0
             ? 0.78
-            : 0.68;
+            : playerIsGenuineSpinAr && ownSameBowlingArStyleCount >= 1 && hasDiverseArAlternatives
+              ? 0.56
+              : 0.66;
         tierCeilingLakhs = Math.min(
           tierCeilingLakhs,
           Math.round((normalCeilingLakhs * dupCapRatio) / 5) * 5
@@ -2515,9 +3319,50 @@ export function computeFranchiseWillingness(
         !needsComplementarySpinCategory &&
         !(applyAiLeadershipStrategy && isPriorityLeadershipTarget && ownLeadershipCount === 0)
       ) {
+        const singleDupCapRatio =
+          playerIsGenuineSpinAr && ownSameBowlingArStyleCount >= 1 && hasDiverseArAlternatives
+            ? 0.62
+            : 0.80;
         tierCeilingLakhs = Math.min(
           tierCeilingLakhs,
-          Math.round((normalCeilingLakhs * 0.84) / 5) * 5
+          Math.round((normalCeilingLakhs * singleDupCapRatio) / 5) * 5
+        );
+      }
+    }
+  } else if (
+    advComp &&
+    !franchise.isHuman &&
+    playerIsGenuinePaceAr &&
+    !isGenericSeamAr &&
+    ownSameBowlingArStyleCount >= 1 &&
+    !isUrgentFillEndgame &&
+    !isUnmetCompCapPartner &&
+    advComp.genuinePaceCount >= 3 &&
+    hasDiverseArAlternatives
+  ) {
+    const isUrgentNeededLeader =
+      applyAiLeadershipStrategy &&
+      isPriorityLeadershipTarget &&
+      ownLeadershipCount === 0 &&
+      tightLeadershipSupply;
+    if (!isUrgentNeededLeader) {
+      if (ownSameBowlingArStyleCount >= 2 && slotsLeftToMinBeforeCap > totalMandatoryGaps + 2) {
+        const dupPaceArRatio =
+          applyAiLeadershipStrategy && isPriorityLeadershipTarget && ownLeadershipCount === 0
+            ? 0.80
+            : 0.70;
+        tierCeilingLakhs = Math.min(
+          tierCeilingLakhs,
+          Math.round((normalCeilingLakhs * dupPaceArRatio) / 5) * 5
+        );
+      } else if (
+        ownSameBowlingArStyleCount === 1 &&
+        !(applyAiLeadershipStrategy && isPriorityLeadershipTarget && ownLeadershipCount === 0)
+      ) {
+        const dupOnePaceArRatio = counts.allRounders >= reqs.minAllRounders ? 0.80 : 0.86;
+        tierCeilingLakhs = Math.min(
+          tierCeilingLakhs,
+          Math.round((normalCeilingLakhs * dupOnePaceArRatio) / 5) * 5
         );
       }
     }
@@ -2554,6 +3399,45 @@ export function computeFranchiseWillingness(
         multiplier >= 1.15 &&
         deterministicUnitNoise(seed, `s5need:${franchise.code}:${player.id}`) < 0.14);
 
+    const enoughDiverseArForSet5Skip =
+      otherDiverseBowlingArRemaining >= Math.max(3, arGap + 2);
+    const redundantSet5DuplicateBowlingAr =
+      advComp !== null &&
+      !franchise.isHuman &&
+      playerIsGenuineBowlingAr &&
+      !isGenericSeamAr &&
+      !needsLhbBattingBalance &&
+      enoughDiverseArForSet5Skip &&
+      !isUrgentFillEndgame &&
+      slotsLeftToMinBeforeCap > totalMandatoryGaps + 2 &&
+      remainingPoolPlayers.length > slotsLeftToMinBeforeCap + 8 &&
+      ((playerIsGenuineSpinAr &&
+        ownSameBowlingArStyleCount >= 1 &&
+        ownGenuineSpinArCount >= 1 &&
+        (advComp.genuineSpinCount >= 2 || counts.allRounders >= reqs.minAllRounders)) ||
+        (playerIsGenuinePaceAr &&
+          advComp.genuinePaceCount >= 4 &&
+          (ownSameBowlingArStyleCount >= 2 ||
+            (ownSameBowlingArStyleCount >= 1 && counts.allRounders >= reqs.minAllRounders))));
+
+    const redundantSet5ComplementarySpinPair =
+      advComp !== null &&
+      !franchise.isHuman &&
+      playerIsGenuineSpin &&
+      advComp.hasComplementarySpinPair &&
+      !missingThisSpinStyle &&
+      !needsLhbBattingBalance &&
+      !isUrgentFillEndgame &&
+      slotsLeftToMinBeforeCap > totalMandatoryGaps + 2 &&
+      remainingPoolPlayers.length > slotsLeftToMinBeforeCap + 8;
+
+    const lhbBalanceStretchUrgent =
+      needsLhbBattingBalance &&
+      advComp !== null &&
+      advComp.leftHandBatterCount < 3 &&
+      slotsLeftToMin <= 10 &&
+      sameSpinStyleTotal < 2;
+
     if (emergencyRoleHole) {
       const stretchCap = reallyNeedsPlayer ? urgentCeilingLakhs : normalCeilingLakhs;
       const baseStretch = Math.max(
@@ -2572,6 +3456,19 @@ export function computeFranchiseWillingness(
         );
       }
       rawWillingness = Math.max(rawWillingness, stretchTarget);
+    } else if (
+      (redundantSet5DuplicateBowlingAr || redundantSet5ComplementarySpinPair) &&
+      (!player.isOverseas || remainingOS > totalLeagueOsNeed + 5)
+    ) {
+      return {
+        willingnessLakhs: 0,
+        fitReasons: [
+          redundantSet5DuplicateBowlingAr
+            ? 'Prioritizing bowling all-rounder style diversity'
+            : 'Complementary spin pair already secured — prioritizing other squad needs'
+        ],
+        urgencyScore: 0
+      };
     } else if (needsOverseasTarget) {
       const stretchCap = Math.min(
         normalCeilingLakhs,
@@ -2585,29 +3482,27 @@ export function computeFranchiseWillingness(
         Math.min(stretchCap, rawWillingness)
       );
       rawWillingness = osStretch;
+    } else if (lhbBalanceStretchUrgent) {
+      const lhbPad = advComp!.leftHandBatterCount < 2 ? 50 : 30;
+      const lhbCap = Math.min(
+        normalCeilingLakhs,
+        player.eligibility.basePriceLakhs + lhbPad,
+        Math.max(player.eligibility.basePriceLakhs, Math.round((avgPursePerMinSlot * 1.5) / 5) * 5)
+      );
+      rawWillingness = Math.min(rawWillingness, Math.max(player.eligibility.basePriceLakhs, lhbCap));
     } else {
-      // Once preferred complementary spin pair (1 SP + 1 AR, 2 styles) is achieved, do not blindly bid base price on redundant Set 5+ duplicate-style spinners
-      if (
-        advComp &&
-        !franchise.isHuman &&
-        playerIsGenuineSpin &&
-        advComp.hasComplementarySpinPair &&
-        !missingThisSpinStyle &&
-        !isUrgentFillEndgame &&
-        slotsLeftToMinBeforeCap > totalMandatoryGaps + 2 &&
-        remainingPoolPlayers.length > slotsLeftToMinBeforeCap + 8
-      ) {
-        return {
-          willingnessLakhs: 0,
-          fitReasons: ['Complementary spin pair already secured — prioritizing other squad needs'],
-          urgencyScore: 0
-        };
-      }
       // Keep non-urgent Set 5+ valuations anchored around base price
-      const pad = player.eligibility.basePriceLakhs >= 100 ? 20 : 10;
+      const basePad = player.eligibility.basePriceLakhs >= 100 ? 20 : 10;
+      const lhbFlexPad =
+        needsLhbBattingBalance && avgPursePerMinSlot >= player.eligibility.basePriceLakhs + 45
+          ? 25
+          : 0;
       const baseAnchored = Math.min(
         normalCeilingLakhs,
-        player.eligibility.basePriceLakhs + (urgencyScore >= 2 ? pad : 0) + (unit > 0.78 ? 5 : 0)
+        player.eligibility.basePriceLakhs +
+          (urgencyScore >= 2 ? basePad : 0) +
+          lhbFlexPad +
+          (unit > 0.78 ? 5 : 0)
       );
       rawWillingness = Math.min(rawWillingness, baseAnchored);
     }
@@ -2621,8 +3516,15 @@ export function computeFranchiseWillingness(
 
   let shareRatio =
     player.salaryCapLakhs >= 1000 ? 0.55 : player.isPremiumMarqueeTier ? 0.42 : 0.34;
-  if (applyAiLeadershipStrategy && isPriorityLeadershipTarget && ownLeadershipCount === 0) {
-    shareRatio = Math.max(shareRatio, 0.72);
+  if (
+    applyAiLeadershipStrategy &&
+    isPriorityLeadershipTarget &&
+    (ownLeadershipCount === 0 || canPursueCompCapWithoutStarving)
+  ) {
+    shareRatio = Math.max(
+      shareRatio,
+      playerIsTier1Cap && ownLeadershipCount === 0 && isTier1PrefFranchise ? 0.78 : 0.72
+    );
   } else if (playerIsPrimaryPacer && ownPrimaryPacerCount === 0) {
     shareRatio = Math.max(shareRatio, tightPrimaryPacerSupply ? 0.72 : 0.62);
   } else if (playerIsSecondaryPacer && needsSecondaryPacerFallback) {
@@ -2675,6 +3577,21 @@ export function computeFranchiseWillingness(
       effectiveMarqueeCapLakhs
     );
     rawWillingness = Math.max(rawWillingness, feasibleCap * (0.94 + unit * 0.06));
+  } else if (
+    applyAiLeadershipStrategy &&
+    playerIsTier1Cap &&
+    ownLeadershipCount === 0 &&
+    isTier1PrefFranchise &&
+    multiplier >= 1.15 &&
+    !hasNonDuplicateLeaderAlternative
+  ) {
+    const feasibleCap = Math.min(
+      tierCeilingLakhs,
+      maxSafePurse,
+      singlePlayerShareCap,
+      effectiveMarqueeCapLakhs
+    );
+    rawWillingness = Math.max(rawWillingness, feasibleCap * (0.90 + unit * 0.08));
   } else if (
     tightPrimaryPacerSupply &&
     playerIsPrimaryPacer &&

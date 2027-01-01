@@ -4242,6 +4242,11 @@ for (const profile of BUILT_PROFILES) {
         : `₹${baseLakhs} L`
     } base.`;
   }
+  if (profile.id === 'cat_216' && MEGA_ELIGIBILITY[profile.id]) {
+    profile.defaultBasePriceLakhs = 75;
+    MEGA_ELIGIBILITY[profile.id].basePriceLakhs = 75;
+    MEGA_ELIGIBILITY[profile.id].eligibilityNote = `Listed in ${MEGA_ELIGIBILITY[profile.id].auctionSet} at ₹75 L base.`;
+  }
 }
 
 if (!seenIds.has('p_sdnv_prasad')) {
@@ -4946,6 +4951,8 @@ const ADDED_OVERSEAS_PLAYERS: Array<{
     nationalTeamStatus: 'Active National Regular',
     nationalAvailabilityScore: 0.98,
     lastYearForm: 84,
+    recentPerformance:
+      'England captain & Marquee pace all-rounder (IPL: 45M, 935R @ SR 133.95, 28W, BBI 3/15, 2017 MVP; T20I: 43M, 585R, 26W; ODI: 114M, 3463R, 74W; Test: 122M, 7273R, 252W).',
     attributes: {
       powerHitting: 88,
       anchoring: 83,
@@ -5220,6 +5227,62 @@ const ADDED_OVERSEAS_PLAYERS: Array<{
       consistency: 78,
       recentForm: 81
     }
+  },
+  {
+    id: 'p_jayden_seales',
+    name: 'Jayden Seales',
+    role: 'Fast Bowler',
+    tacticalTags: ['Powerplay Bowler', 'Death Bowler'],
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Right-arm fast-medium',
+    auctionSet: 'FA2',
+    basePriceLakhs: 150,
+    cappedStatus: 'Capped',
+    nationalTeamStatus: 'Active National Regular',
+    nationalAvailabilityScore: 1.0,
+    lastYearForm: 81,
+    recentPerformance:
+      'West Indies frontline right-arm fast-medium bowler (Test: 32M, 113W, Avg 26.14, BBI 6/61; ODI: 36M, 48W, BBI 6/18; T20I: 9M, 7W).',
+    attributes: {
+      powerHitting: 20,
+      anchoring: 16,
+      finishing: 20,
+      paceBowling: 84,
+      spinBowling: 5,
+      deathBowling: 84,
+      fielding: 78,
+      experience: 82,
+      consistency: 79,
+      recentForm: 81
+    }
+  },
+  {
+    id: 'p_chris_green',
+    name: 'Chris Green',
+    role: 'Bowling All-rounder',
+    tacticalTags: ['Powerplay Bowler', 'Finger Spin'],
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm offbreak',
+    auctionSet: 'AL3',
+    basePriceLakhs: 75,
+    cappedStatus: 'Capped',
+    nationalTeamStatus: 'Active Squad / Fringe',
+    nationalAvailabilityScore: 0.94,
+    lastYearForm: 76,
+    recentPerformance:
+      'Australia off-break bowling all-rounder (BBL/Sydney Thunder: 123M+, 88W, Econ 7.27, 906R @ SR 134.6; T20I: 1M; IPL: 1M for KKR 2020).',
+    attributes: {
+      powerHitting: 72,
+      anchoring: 64,
+      finishing: 66,
+      paceBowling: 5,
+      spinBowling: 75,
+      deathBowling: 62,
+      fielding: 84,
+      experience: 84,
+      consistency: 76,
+      recentForm: 76
+    }
   }
 ];
 
@@ -5310,6 +5373,17 @@ if (REMOVED_UMESH_YADAV_PROFILE) {
   const umeshIdx = BUILT_PROFILES.indexOf(REMOVED_UMESH_YADAV_PROFILE);
   if (umeshIdx !== -1) BUILT_PROFILES.splice(umeshIdx, 1);
   delete MEGA_ELIGIBILITY['cat_291'];
+}
+
+// Remove Sunil Narine (p_narine) after index-based cat_### ID assignment so no other IDs shift.
+// Retain his profile reference strictly for historical catalog candidate reconstruction.
+const REMOVED_SUNIL_NARINE_PROFILE: PlayerProfile | null =
+  BUILT_PROFILES.find((p) => p.id === 'p_narine') ?? null;
+const REMOVED_SUNIL_NARINE_SET = MEGA_ELIGIBILITY['p_narine']?.auctionSet ?? 'Marquee Set 1';
+if (REMOVED_SUNIL_NARINE_PROFILE) {
+  const narineIdx = BUILT_PROFILES.indexOf(REMOVED_SUNIL_NARINE_PROFILE);
+  if (narineIdx !== -1) BUILT_PROFILES.splice(narineIdx, 1);
+  delete MEGA_ELIGIBILITY['p_narine'];
 }
 
 const setOrderIndex = new Map<string, number>(SET_ORDER.map((s, idx) => [s, idx]));
@@ -5495,11 +5569,14 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
   ]);
   const addedDomesticBatchIds = new Set([
     ...ADDED_DOMESTIC_BATCH_PLAYERS.map((p) => p.id),
-    'p_lance_morris'
+    'p_lance_morris',
+    'p_jayden_seales',
+    'p_chris_green'
   ]);
   const HISTORICAL_SET_ORDER: AuctionSet[] = SET_ORDER.filter((s) => s !== 'Set 6');
   const PRE_SET_6_PLAYER_SETS: Record<string, string> = {
     cat_291: REMOVED_UMESH_YADAV_SET,
+    p_narine: REMOVED_SUNIL_NARINE_SET,
     cat_183: 'BA1',
     cat_185: 'BA1',
     cat_191: 'AL1',
@@ -5522,7 +5599,8 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
     ...PLAYER_PROFILES.filter((p) => !addedDomesticBatchIds.has(p.id)),
     ...(REMOVED_ZAK_FOULKES_PROFILE ? [REMOVED_ZAK_FOULKES_PROFILE] : []),
     ...(REMOVED_ISHANT_SHARMA_PROFILE ? [REMOVED_ISHANT_SHARMA_PROFILE] : []),
-    ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : [])
+    ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : []),
+    ...(REMOVED_SUNIL_NARINE_PROFILE ? [REMOVED_SUNIL_NARINE_PROFILE] : [])
   ];
 
   const getPreDomesticBatchSet = (p: PlayerProfile): string => {
@@ -6365,7 +6443,8 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
     const preIshantBatchProfiles = [
       ...PLAYER_PROFILES.filter((p) => !addedDomesticBatchIds.has(p.id)),
       ...(REMOVED_ISHANT_SHARMA_PROFILE ? [REMOVED_ISHANT_SHARMA_PROFILE] : []),
-      ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : [])
+      ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : []),
+      ...(REMOVED_SUNIL_NARINE_PROFILE ? [REMOVED_SUNIL_NARINE_PROFILE] : [])
     ].sort((a, b) => {
       const setA = setIdx.get(getPreIshantBatchUpdateSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreIshantBatchUpdateSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -6403,7 +6482,8 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
     const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
     const preDomesticBatchProfiles = [
       ...PLAYER_PROFILES.filter((p) => !addedDomesticBatchIds.has(p.id)),
-      ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : [])
+      ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : []),
+      ...(REMOVED_SUNIL_NARINE_PROFILE ? [REMOVED_SUNIL_NARINE_PROFILE] : [])
     ].sort((a, b) => {
       const setA = setIdx.get(getPreDomesticBatchSet(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreDomesticBatchSet(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -6440,8 +6520,9 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
   {
     const setIdx = new Map<string, number>(HISTORICAL_SET_ORDER.map((s, idx) => [s, idx]));
     const preSet6Profiles = [
-      ...PLAYER_PROFILES,
-      ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : [])
+      ...PLAYER_PROFILES.filter((p) => p.id !== 'p_jayden_seales' && p.id !== 'p_chris_green'),
+      ...(REMOVED_UMESH_YADAV_PROFILE ? [REMOVED_UMESH_YADAV_PROFILE] : []),
+      ...(REMOVED_SUNIL_NARINE_PROFILE ? [REMOVED_SUNIL_NARINE_PROFILE] : [])
     ].sort((a, b) => {
       const setA = setIdx.get(getPreSet6Set(a)) ?? Number.MAX_SAFE_INTEGER;
       const setB = setIdx.get(getPreSet6Set(b)) ?? Number.MAX_SAFE_INTEGER;
@@ -6482,16 +6563,34 @@ export function getHistoricalCatalogCandidates(): HistoricalCatalogCandidate[] {
 }
 
 // Register server/Node catalog fallback so browser-safe squadOptimizer.ts never imports players.ts
+const catalogFallbackCache = new Map<
+  string,
+  {
+    battingStyle?: string;
+    bowlingStyle?: string;
+    age?: number | null;
+    auctionSet?: string;
+    attributes?: PlayerProfile['attributes'];
+  } | null
+>();
+
 registerPlayerCatalogLookup((id: string) => {
+  const cached = catalogFallbackCache.get(id);
+  if (cached !== undefined) return cached ?? undefined;
   const profile = PLAYER_BY_ID[id];
   const elig = SEASON_ELIGIBILITY_TABLE.MEGA_AUCTION[id];
-  if (!profile && !elig) return undefined;
-  return {
+  if (!profile && !elig) {
+    catalogFallbackCache.set(id, null);
+    return undefined;
+  }
+  const entry = {
     battingStyle: profile?.battingStyle,
     bowlingStyle: profile?.bowlingStyle,
     age: profile?.age,
     auctionSet: elig?.auctionSet,
     attributes: profile?.attributes
   };
+  catalogFallbackCache.set(id, entry);
+  return entry;
 });
 
